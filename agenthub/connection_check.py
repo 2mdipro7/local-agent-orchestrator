@@ -128,7 +128,8 @@ def _exchange(command, timeout=25):
         info = receive(1)
         if info.get('protocolVersion') != '2025-03-26' or not isinstance(info.get('capabilities', {}).get('tools'), dict):
             return {'ok': False, 'status': 'server protocol or capabilities mismatch'}
-        if info.get('serverInfo') != {'name': 'local-agent-orchestrator', 'version': __version__}:
+        identity = info.get('serverInfo')
+        if not isinstance(identity, dict) or identity.get('name') != 'local-agent-orchestrator' or identity.get('version') != __version__:
             return {'ok': False, 'status': 'server identity or version mismatch'}
         send({'jsonrpc': '2.0', 'method': 'notifications/initialized'})
         send({'jsonrpc': '2.0', 'id': 2, 'method': 'tools/list', 'params': {}})

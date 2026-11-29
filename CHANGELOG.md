@@ -2,6 +2,28 @@
 
 Maintained by [Mehrab Mashrafi (@2mdipro7)](https://github.com/2mdipro7).
 
+## 0.4.0 (2026-11-29)
+
+- Add provider diagnostics, skill previews, advisory worker recommendations and observed performance views with four matching MCP tools.
+- Separate work, verification and benchmark jobs; record execution start time, explicit revision links and measured review effort. Missing cost and history remain unknown.
+- Provision a pinned official Codex worker runtime independently of Desktop, with download hashes, vendor notices and a held verification handle during execution. Unsupported Desktop worker versions remain blocked.
+- Improve generic skill relevance with domain anchors and duplicate-content warnings, preserving explicit assignments and opt-outs.
+- Check Ollama remote-model metadata before sending prompts, including cloud models with local aliases.
+- Include a standalone customer case-study workflow and a reproducible synthetic pilot.
+
+## 0.3.4 (included in 0.4.0)
+
+- Automatically match installed skill names and descriptions to task prompts for all connected leads and providers. Include up to three whole skills within the existing prompt limit, with no extra model request or personal skill rules.
+- Preserve explicit assignments, add task-level and saved opt-outs, honor explicit-only skill file policies, and record matching reasons, skipped candidates and frozen hashes.
+- Discover the current user's `.agents/skills` directory alongside existing central, Codex, Claude and custom roots. Skill discovery during submission runs outside the MCP request loop so status calls remain responsive.
+- Keep cloud consent, response-only workers, linked-path checks, explicit-only references and the complete 8,000-character limit. Skip changed, unreadable, policy-restricted or common credential-bearing automatic candidates.
+
+## 0.3.3 (included in 0.4.0)
+
+- Supply bundled light/dark server and tool icons to MCP 2025-11-25 clients, with readable titles and backward-compatible negotiation for older clients. Host applications decide where icons render.
+- Add task status summaries while retaining the original JSON result as the first text block. A green acceptance tick requires successful execution and an accepted lead review.
+- Include an optional branded plugin package that launches the installed Windows server. Direct MCP registration remains the installer default; the plugin is not enabled as a second duplicate connection.
+
 ## 0.3.2 (2026-11-18)
 
 - Block executable lookup from the current folder and relative PATH entries; use absolute Windows maintenance-tool paths and reject shell wrappers for provider execution.

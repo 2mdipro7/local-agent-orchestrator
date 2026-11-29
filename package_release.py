@@ -6,6 +6,7 @@ import shutil
 import zipfile
 
 from agenthub import __version__
+from agenthub.presentation_assets import PRESENTATION_FILES
 
 
 def main(output=None):
@@ -20,7 +21,10 @@ def main(output=None):
                  "SECOND-PC-TEST.md", "CONTRIBUTING.md", "SHARED-SKILLS.md", "CODE-SIGNING.md", "PRIVACY.md", "assets/README.md",
                  "assets/architecture-banner.png", "assets/download-windows.svg"]
     payload = [root / "dist/LocalAgentOrchestrator.exe", root / "dist/LocalAgentOrchestratorMCP.exe"]
+    documents += ['docs/INSIGHTS.md', 'docs/CODEX-COMPATIBILITY.md', 'docs/ICONS-AND-STATUS.md',
+                  'workflow-kits/customer-case-study/SKILL.md', 'workflow-kits/customer-case-study/README.md']
     payload.extend(root / name for name in documents)
+    payload.extend(root / name for name in PRESENTATION_FILES)
     for file in payload:
         if not file.is_file():
             raise FileNotFoundError(file.name)

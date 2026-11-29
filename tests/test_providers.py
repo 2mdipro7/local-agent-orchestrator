@@ -53,10 +53,21 @@ class ProviderTests(unittest.TestCase):
                 _endpoint(url)
         self.assertEqual(_endpoint('http://[::1]:1234/v1/'), 'http://[::1]:1234/v1')
 
+    def test_remote_ollama_alias_is_checked_before_prompt_leaves_pc(self):
+        with mock.patch.object(self.manager, '_http', return_value={'remote_host': 'https://ollama.com', 'remote_model': 'remote'}) as send:
+            with self.assertRaisesRegex(ProviderError, 'cloud authorization'):
+                self.manager.generate('ollama', 'innocent-alias', 'PRIVATE_PROMPT', output_dir=self.out)
+            self.assertEqual(send.call_count, 1)
+            self.assertEqual(send.call_args.args[2], {'model': 'innocent-alias'})
+            self.assertNotIn('PRIVATE_PROMPT', str(send.call_args))
+        with mock.patch.object(self.manager, '_http', return_value={}):
+            with self.assertRaisesRegex(ProviderError, 'locality'):
+                self.manager.is_model_local('ollama', 'unknown')
+
     def test_ollama_image_request(self):
         image = self.out / 'input.png'
         image.write_bytes(PNG)
-        with mock.patch.object(self.manager, '_http', return_value={'message': {'content': 'yes'}, 'model': 'observed'}) as send:
+        with mock.patch.object(self.manager, '_http', side_effect=[{'details': {}}, {'message': {'content': 'yes'}, 'model': 'observed'}]) as send:
             result = self.manager.generate('ollama', 'chosen', 'describe', output_dir=self.out, images=[image])
         args = send.call_args.args
         self.assertEqual(args[1], 'http://127.0.0.1:11434/api/chat')
@@ -154,7 +165,7 @@ class ProviderTests(unittest.TestCase):
         with self.assertRaises(ProviderError):
             self.manager.generate('ollama', 'qwen3:8b', 'hi', output_dir=self.out)
         self.cfg['providers']['ollama']['base_url'] = 'http://127.0.0.1:11434'
-        with mock.patch.object(self.manager, '_http', return_value={'message': {'content': 'ok'}}) as send:
+        with mock.patch.object(self.manager, '_http', side_effect=[{'details': {}}, {'message': {'content': 'ok'}}]) as send:
             self.manager.generate('ollama', 'qwen3:8b', 'hi', output_dir=self.out)
         payload = send.call_args.args[2]
         self.assertEqual(payload['keep_alive'], '2m')

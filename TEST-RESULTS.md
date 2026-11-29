@@ -2,7 +2,54 @@
 
 [Local Agent Orchestrator](https://github.com/2mdipro7/local-agent-orchestrator) · Created by [Mehrab Mashrafi (@2mdipro7)](https://github.com/2mdipro7) · [Portfolio](https://2mdipro7.github.io/).
 
-Last updated: 18 November 2026 (Asia/Dhaka). Current release: 0.3.2. Earlier sections describe their historical versions; statements that workers were disabled in 0.1.x are superseded by the later results.
+Last updated: 29 November 2026 (Asia/Dhaka). Version 0.4.0 validation is below; older sections describe their historical versions.
+
+## 0.4.0: runtime compatibility, skills and insights
+
+The full automated suite ran 218 tests: 216 passed and two platform-dependent
+cases skipped. Coverage includes worker restrictions, runtime hash checks,
+Windows write/replacement denial while a verified binary handle is held,
+failed-download preservation, diagnostics, routing privacy/capabilities,
+unknown costs, explicit review effort, skill matching and real Tk widget flows.
+These checks do not establish absence of unknown vulnerabilities.
+
+The Windows GUI and MCP executables passed frozen smoke checks with 15 tools.
+A disposable fresh profile received all four host configurations and each saved
+command completed an MCP handshake. A synthetic loopback provider confirmed
+automatic skill application with three client labels. This is profile/protocol
+coverage on one PC, not a second physical PC or three Desktop UI sessions.
+
+All six directed routes completed synthetic arithmetic work, and the lead
+inspected actual artifacts and recorded acceptance:
+
+| Lead route | Worker | Result |
+|---|---|---|
+| Codex assistant through MCP harness | Claude | Passed |
+| Codex assistant through MCP harness | Antigravity | Passed |
+| Claude CLI lead | Codex | Passed |
+| Claude CLI lead | Antigravity | Passed |
+| Antigravity CLI lead | Claude | Passed |
+| Antigravity CLI lead | Codex | Passed |
+
+Antigravity lead tests used the frozen 0.4.0 MCP server; the other lead tests used
+its source entrypoint. These are CLI/MCP tests, not confirmation that open
+Desktop sessions have reloaded. Claude reported the selected Haiku model;
+Codex and Antigravity did not report generation identity. Their selected models
+and successful responses are separate evidence.
+
+The official compatible Codex runtime was downloaded through the provisioning
+API, hash-verified and installed separately from current Desktop. The supported
+worker remains 0.169.0-alpha.11.1; 0.171 is blocked by the adapter. See
+[compatibility evidence](docs/CODEX-COMPATIBILITY.md).
+
+A single synthetic case-study pilot took 22.198 seconds for a direct Claude
+draft and 64.357 seconds for an Antigravity draft followed by Claude review.
+Both drafts preserved the supplied figures; the review raised minor wording
+issues. The direct draft and reviewer wrapped requested JSON in Markdown fences,
+which the lead flagged and normalized in separate artifacts. Human review effort
+and monetary charges were not measured. Different models and one example do not
+establish comparative quality or savings; this experiment showed no speed gain.
+The reproducible harness is `benchmark_case_study.py`.
 
 ## SignPath preparation (19 November 2026; not a signed release)
 

@@ -8,11 +8,14 @@ import stat
 import threading
 import time
 
+from .skill_matching import rank_skills
+
 
 MAX_SKILL_BYTES = 32000
 MAX_CUSTOM_ROOTS = 8
 MAX_PAGE_SIZE = 100
 MAX_SELECTIONS = 8
+MAX_AUTO_SKILLS = 3
 _TTL = 60
 _SCAN_SECONDS = 12
 _MAX_DEPTH = 12
@@ -56,6 +59,8 @@ def _local_root(value):
 
 
 def validate_config(config, home):
+    if type(config.get("auto_skills", True)) is not bool:
+        raise ValueError("Automatic skill selection must be on or off")
     if type(config.get("discover_host_skills", True)) is not bool:
         raise ValueError("Host skill discovery must be on or off")
     roots = config.get("skill_roots", [])
@@ -135,6 +140,7 @@ class SkillLibrary:
         roots = [("central", self.central)]
         roots.extend(("custom", Path(value)) for value in config.get("skill_roots", []))
         if config.get("discover_host_skills", True):
+            roots.append(("agents", Path.home() / ".agents" / "skills"))
             codex = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
             claude = Path.home() / ".claude"
             for origin, base in (("codex", codex), ("claude", claude)):
@@ -158,6 +164,43 @@ class SkillLibrary:
         if re.search(r"-----BEGIN [A-Z ]*PRIVATE KEY-----", content):
             raise ValueError("A private key cannot be read as a skill")
         return content, raw
+
+    def _implicit_policy(self, path, content):
+        """Conservative scalar policy reader; unsupported policy syntax is explicit-only.
+
+        No YAML constructors, aliases, scripts or references are evaluated. Missing
+        policy allows matching, as in the host skill convention.
+        """
+        front = content.lstrip("\ufeff").split("---", 2)
+        header = front[1] if len(front) == 3 and not front[0].strip() else ""
+        for line in header.splitlines():
+            if re.match(r"\s*disable-model-invocation\s*:", line):
+                if not re.fullmatch(r"disable-model-invocation:\s*false\s*(?:#.*)?", line):
+                    return False, "explicit_only_frontmatter"
+        policy_path = path.parent / "agents" / "openai.yaml"
+        try:
+            policy_path.lstat()
+        except FileNotFoundError:
+            return True, "default"
+        except OSError:
+            return False, "unavailable_policy"
+        try:
+            policy, _ = self._read_text(policy_path)
+        except (OSError, ValueError):
+            return False, "unsafe_or_unreadable_policy"
+        if not re.search(r"\bpolicy\s*:|allow_implicit_invocation", policy):
+            return True, "default"
+        # Accept only a conventional block with a single literal true value.
+        # false, quoted values, inline maps, duplicate sections and aliases fail closed.
+        blocks = re.findall(r"(?m)^policy:\s*\n((?:[ \t]+[^\n]*\n?|\n)*)", policy)
+        if len(blocks) != 1 or len(re.findall(r"(?m)^policy\s*:", policy)) != 1:
+            return False, "unsupported_policy"
+        lines = [line for line in blocks[0].splitlines() if "allow_implicit_invocation" in line]
+        if not lines and "allow_implicit_invocation" not in policy:
+            return True, "default"
+        if len(lines) != 1 or not re.fullmatch(r" +allow_implicit_invocation:\s*true\s*(?:#.*)?", lines[0]):
+            return False, "explicit_only_policy"
+        return True, "policy_true"
 
     def _scan(self, roots):
         skills = {}
@@ -211,8 +254,10 @@ class SkillLibrary:
                                 continue
                             skill_id = "skill_" + hashlib.sha256(os.fsencode(os.path.normcase(path))).hexdigest()
                             name, description = _metadata(content, folder.name)
+                            auto_selectable, policy_reason = self._implicit_policy(path, content)
                             skills[skill_id] = {"id": skill_id, "name": name, "description": description,
-                                                "origin": origin, "path": str(path), "sha256": hashlib.sha256(raw).hexdigest()}
+                                                "origin": origin, "path": str(path), "sha256": hashlib.sha256(raw).hexdigest(),
+                                                "auto_selectable": auto_selectable, "policy_reason": policy_reason}
                         elif ((not entry.name.startswith(".") or entry.name in _SKILL_CONTAINERS)
                               and not _unsafe_part(entry.name)
                               and entry.name.lower() not in _IGNORED_DIRECTORIES and entry.is_dir(follow_symlinks=False)):
@@ -282,6 +327,26 @@ class SkillLibrary:
     def read(self, config, skill_id, resource):
         snapshot, _ = self._read(self._find(config, skill_id), resource)
         return snapshot
+
+    def automatic_candidates(self, config, prompt):
+        catalog, limited, skipped = self._catalog(config)
+        return rank_skills(prompt, list(catalog.values())), {
+            "catalog_count": len(catalog), "catalog_truncated": limited,
+            "unavailable_roots": len(skipped), "matcher": "local-metadata-v1"}
+
+    def automatic_snapshot(self, entry):
+        selection, raw = self._read(entry)
+        if selection["sha256"] != entry["sha256"]:
+            raise ValueError("changed_since_discovery")
+        allowed, reason = self._implicit_policy(Path(entry["path"]), selection["content"])
+        if not allowed:
+            raise ValueError(reason)
+        # Best-effort detection, not a claim that skill text is safe or public.
+        if re.search(r"\b(?:AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{20,}|sk-[A-Za-z0-9_-]{20,})\b|"
+                     r"^\s*(?:api[_-]?key|password|secret|access[_-]?token)\s*[:=]\s*['\"]?[^\s'\"]{8,}",
+                     selection["content"], re.MULTILINE | re.IGNORECASE):
+            raise ValueError("possible_secret")
+        return selection, raw
 
     def snapshots(self, config, skill_ids, skill_resources):
         ids = [] if skill_ids is None else skill_ids

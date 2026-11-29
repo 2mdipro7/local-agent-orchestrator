@@ -6,11 +6,14 @@ import subprocess
 import sys
 
 from agenthub import __version__
+from agenthub.presentation_assets import PRESENTATION_FILES
 from release_metadata import version_resource
 
 ROOT = Path(__file__).resolve().parent
 RESOURCES = ("README.md", "HOST-CONNECTIONS.md", "LICENSE", "THIRD-PARTY-NOTICES.txt", "SECURITY.md", "CONTRIBUTING.md", "TEST-RESULTS.md", "CHANGELOG.md", "SECOND-PC-TEST.md", "SHARED-SKILLS.md", "CODE-SIGNING.md", "PRIVACY.md")
 ASSETS = ("assets/architecture-banner.png", "assets/download-windows.svg", "assets/README.md")
+RESOURCES += ('docs/INSIGHTS.md', 'docs/CODEX-COMPATIBILITY.md', 'docs/ICONS-AND-STATUS.md',
+              'workflow-kits/customer-case-study/SKILL.md', 'workflow-kits/customer-case-study/README.md')
 
 
 def build(stage, root=ROOT):
@@ -26,6 +29,7 @@ def build(stage, root=ROOT):
     build_dir = root / 'build'
     build_dir.mkdir(parents=True, exist_ok=True)
     base = [sys.executable, '-m', 'PyInstaller', '--noconfirm', '--onefile', '--distpath', str(root / 'dist'), '--specpath', str(build_dir)]
+    base += ['--add-data', str(root / 'agenthub/assets/icons') + ';agenthub/assets/icons']
     # Preserve trust data from managed build interpreters.
     trust_data = Path(ssl.__file__).with_name('codex-rejected-cas.pem')
     if trust_data.is_file():
@@ -41,7 +45,7 @@ def build(stage, root=ROOT):
         resource = build_dir / 'version-gui.txt'
         resource.write_text(app_resource, encoding='utf-8')
         gui = base + ['--version-file', str(resource), '--windowed', '--name', 'LocalAgentOrchestrator', '--workpath', str(build_dir / 'gui')]
-        for source, destination in [(worker, 'bin')] + [(root / name, 'resources') for name in RESOURCES] + [(root / name, 'resources/assets') for name in ASSETS]:
+        for source, destination in [(worker, 'bin')] + [(root / name, str(Path('resources') / Path(name).parent)) for name in (*RESOURCES, *ASSETS, *PRESENTATION_FILES)]:
             gui += ['--add-data', str(source) + ';' + destination]
         with (root / 'build-gui.log').open('w', encoding='utf-8') as output:
             subprocess.run(gui + [str(root / 'app_entry.py')], cwd=root, stdout=output, stderr=subprocess.STDOUT, check=True)

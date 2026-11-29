@@ -120,6 +120,8 @@ class ProviderManager:
         self._discovery_lock = threading.Lock()
         self._discovery_cache = {}
         self._discovery_inflight = {}
+        self._registered_codex = None
+        self._resolved_executables = {}
 
     def _config(self, provider):
         return self.config.get('providers', {}).get(provider, {})
@@ -190,7 +192,17 @@ class ProviderManager:
             raise ProviderError('Provider request failed (%s)' % type(exc).__name__) from None
 
     def _executable(self, provider, cfg):
+        result = self._resolve_executable(provider, cfg)
+        self._resolved_executables[provider] = result
+        return result
+
+    def _resolve_executable(self, provider, cfg):
         value = cfg.get('executable')
+        if provider == 'codex' and (not value or self._managed_codex_path(value)):
+            from .codex_runtime import managed_codex_executable
+            managed = managed_codex_executable()
+            if managed:
+                return managed
         if value:
             if not isinstance(value, str):
                 raise ProviderError('Invalid provider executable')
@@ -198,7 +210,21 @@ class ProviderManager:
             if path.is_absolute():
                 if os.name == 'nt' and path.suffix.lower() not in ('.exe', '.com'):
                     raise ProviderError('Provider executable must be a native binary, not a shell wrapper')
-                return str(path.resolve()) if path.is_file() else None
+                if path.is_file():
+                    return str(path.resolve())
+                # Store updates remove versioned app paths. Resolve only this
+                # known managed layout through Windows registration; arbitrary
+                # missing custom binaries do not silently change route.
+                store = Path(os.environ.get('ProgramFiles', r'C:\Program Files')) / 'WindowsApps'
+                if (provider == 'codex' and os.name == 'nt' and path.is_relative_to(store)
+                        and len(path.relative_to(store).parts) == 4
+                        and path.relative_to(store).parts[0].startswith('OpenAI.Codex_')
+                        and path.relative_to(store).parts[1:3] == ('app', 'resources')
+                        and path.name.lower() == 'codex.exe'):
+                    if not self._registered_codex or not Path(self._registered_codex).is_file():
+                        self._registered_codex = self._codex_app_executable()
+                    return self._registered_codex
+                return None
             if path.name != value:
                 raise ProviderError('Provider executable path must be absolute')
             return _find_executable(value)
@@ -224,8 +250,22 @@ class ProviderManager:
             if item.is_file():
                 return str(item)
         if provider == 'codex' and os.name == 'nt':
-            return self._codex_app_executable()
+            if not self._registered_codex or not Path(self._registered_codex).is_file():
+                self._registered_codex = self._codex_app_executable()
+            return self._registered_codex
         return None
+
+    @staticmethod
+    def _managed_codex_path(value):
+        if not isinstance(value, str) or os.name != 'nt':
+            return False
+        path = Path(value)
+        store = Path(os.environ.get('ProgramFiles', r'C:\Program Files')) / 'WindowsApps'
+        return (path.is_absolute() and path.is_relative_to(store)
+                and len(path.relative_to(store).parts) == 4
+                and path.relative_to(store).parts[0].startswith('OpenAI.Codex_')
+                and path.relative_to(store).parts[1:3] == ('app', 'resources')
+                and path.name.lower() == 'codex.exe')
 
     @staticmethod
     def _codex_app_executable():
@@ -336,8 +376,20 @@ class ProviderManager:
         def record(mid, name=None, modality='text', status='available'):
             return {'provider': provider, 'id': mid, 'name': name or mid, 'modality': modality, 'status': status}
         if provider == 'codex':
-            from .codex_worker import discover_models
-            return discover_models(self._executable(provider, cfg))
+            from .codex_worker import discover_models, SUPPORTED_VERSIONS
+            from .diagnostics import executable_version
+            executable = self._executable(provider, cfg)
+            if not executable:
+                raise ProviderError('Codex executable not found; install Codex or correct the saved executable path')
+            version = executable_version(executable)
+            rows = discover_models(executable)
+            for row in rows:
+                row.update(executable_version=version, execution_supported=version in SUPPORTED_VERSIONS)
+                if version not in SUPPORTED_VERSIONS:
+                    row['compatibility_reason'] = 'Codex worker restrictions are not verified for this CLI version; update Orchestrator. Codex can still lead.'
+                if cfg.get('executable') and cfg['executable'].casefold() != executable.casefold():
+                    row['compatibility_warning'] = 'Resolved current registered Codex installation after a stale saved path'
+            return rows
         if provider in ('ollama', 'lmstudio', 'openai_compatible', 'gemini'):
             default = {'ollama': 'http://127.0.0.1:11434', 'lmstudio': 'http://127.0.0.1:1234/v1', 'gemini': 'https://generativelanguage.googleapis.com/v1beta'}.get(provider, '')
             base = _endpoint(cfg.get('base_url', default), local_only=provider in ('ollama', 'lmstudio'))
@@ -351,7 +403,10 @@ class ProviderManager:
                     if provider == 'gemini' and mid.startswith('models/'):
                         mid = mid[7:]
                     modality = 'text, image input' if provider == 'ollama' and 'vision' in item.get('capabilities', []) else 'text'
-                    result.append(record(mid, item.get('displayName') or mid, modality))
+                    row = record(mid, item.get('displayName') or mid, modality)
+                    if provider == 'ollama':
+                        row['remote_backed'] = bool(item.get('remote_host') or item.get('remote_model'))
+                    result.append(row)
             return result
         if provider in ('claude', 'antigravity', 'opencode'):
             exe = self._executable(provider, cfg)
@@ -384,7 +439,16 @@ class ProviderManager:
             return [record(str(mid), status='discovery_only') for mid in ids if mid]
         raise ProviderError('Unsupported provider')
 
-    def generate(self, provider, model, prompt, *, output_dir, images=None, task_kind='text', timeout=120, cancel_event=None):
+    def is_model_local(self, provider, model):
+        if provider != 'ollama':
+            raise ProviderError('Locality probe is supported only for Ollama')
+        base = _endpoint(self._config(provider).get('base_url', 'http://127.0.0.1:11434'), local_only=True)
+        details = self._http('POST', base + '/api/show', {'model': model}, timeout=8)
+        if not isinstance(details, dict) or not any(k in details for k in ('details', 'model_info', 'remote_host', 'remote_model')):
+            raise ProviderError('Ollama model locality could not be verified; no prompt was sent')
+        return not (details.get('remote_host') or details.get('remote_model') or model.lower().endswith('-cloud') or ':cloud' in model.lower())
+
+    def generate(self, provider, model, prompt, *, output_dir, images=None, task_kind='text', timeout=120, cancel_event=None, cloud_authorized=False):
         cfg = self._config(provider)
         if not cfg.get('enabled'):
             raise ProviderError('Provider unavailable')
@@ -395,6 +459,8 @@ class ProviderManager:
         if images and provider in ('claude', 'antigravity', 'codex', 'opencode'):
             raise ProviderError('Image input unsupported by provider')
         _cancel(cancel_event)
+        if provider == 'ollama' and not self.is_model_local(provider, model) and not cloud_authorized:
+            raise ProviderError('Ollama model is remote-backed; explicit cloud authorization is required')
         result = {'text': '', 'artifacts': [], 'observed_model': None, 'usage': {}, 'warnings': []}
         if provider in ('claude', 'antigravity', 'codex', 'opencode'):
             if provider == 'opencode':
@@ -407,7 +473,9 @@ class ProviderManager:
                 return generate(exe, model, prompt, output_dir, timeout, cancel_event)
             if provider == 'codex':
                 from .codex_worker import generate
-                return generate(exe, model, prompt, output_dir, timeout, cancel_event)
+                from .codex_runtime import verified_runtime
+                with verified_runtime(exe):
+                    return generate(exe, model, prompt, output_dir, timeout, cancel_event)
             args = [exe, '--model', model, '-p', prompt, '--tools', '', '--max-turns', '1',
                     '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}',
                     '--permission-prompts', 'none', '--disable-slash-commands', '--no-chrome',

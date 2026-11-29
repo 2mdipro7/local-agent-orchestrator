@@ -8,9 +8,17 @@ Settings, task instructions, selected source and skill snapshots, responses, art
 
 ## Connections and selected content
 
+Selecting the optional Codex worker setup downloads a pinned official executable
+and its license/notices from GitHub. Those servers receive normal download
+connection metadata, but no task content or sign-in credentials. The runtime is
+stored separately under `%LOCALAPPDATA%\LocalAgentOrchestrator\runtimes` and is
+retained on uninstall along with profile data. Read-only discovery never
+downloads it. Diagnostics invoke bounded version checks; Insights calculates
+recommendations and metrics locally from metadata, without starting model work.
+
 The application has no advertising, analytics or maintainer telemetry endpoint. It does not automatically send task content to the maintainer or SignPath. Its stdio MCP server does not open a public listener.
 
-Model discovery and connection tests contact enabled, configured provider endpoints or invoke installed provider clients. These services can receive connection metadata. A model test sends a small test prompt. A task sends its instructions and the source files, images and skill text explicitly selected for that task to the chosen provider. Cloud, subscription and API task execution requires authorization; a connected lead conveys that authorization. Check selected content before authorizing it.
+Model discovery and connection tests contact enabled, configured provider endpoints or invoke installed provider clients. These services can receive connection metadata. A model test sends a small test prompt without automatic skills. A task sends its instructions, explicitly selected source files and images, and assigned skill text to the chosen provider. By default, relevant skills are matched locally from installed names and descriptions; those matched skill bodies are included in an authorized cloud task. Disable automatic matching in Skills or use `auto_skills=false` to restrict tasks to explicitly assigned skills. Cloud, subscription and API task execution requires authorization; a connected lead conveys that authorization. Keep sensitive information out of skill files and review the task's selection record.
 
 Supported external providers include OpenAI/Codex, Anthropic/Claude, Google/Gemini/Antigravity, OpenCode and user-configured OpenAI-compatible services. Local endpoints include Ollama and LM Studio; an endpoint or client you configure may itself use remote services. Provider accounts, clients and endpoints have their own privacy, retention and billing terms. Consult the terms attached to the account and endpoint you actually use. This application cannot enforce provider-side deletion or stop a remote request already issued.
 

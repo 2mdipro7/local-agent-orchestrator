@@ -1,0 +1,23 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "local-agent-orchestrator",
+  "version": "0.4.0",
+  "description": "Delegate bounded model tasks, share selected skills and review results on this PC.",
+  "author": {"name": "Mehrab Mashrafi", "url": "https://2mdipro7.github.io/"},
+  "extensions": {"com.openai": {"interface": {
+    "displayName": "Local Agent Orchestrator",
+    "shortDescription": "Delegate tasks and share skills",
+    "longDescription": "Discover local providers, assign bounded tasks with selected sources and skills, and inspect execution and lead review separately.",
+    "developerName": "Mehrab Mashrafi",
+    "category": "Productivity",
+    "capabilities": ["Delegate model tasks", "Share selected skills", "Review task results"],
+    "websiteURL": "https://github.com/2mdipro7/local-agent-orchestrator",
+    "privacyPolicyURL": "https://github.com/2mdipro7/local-agent-orchestrator/blob/main/PRIVACY.md",
+    "brandColor": "#056F79",
+    "brandColorDark": "#5AE0DB",
+    "logo": "./assets/icon.png",
+    "logoDark": "./assets/icon-dark.png",
+    "composerIcon": "./assets/icon.png",
+    "composerIconDark": "./assets/icon-dark.png"
+  }}}
+}

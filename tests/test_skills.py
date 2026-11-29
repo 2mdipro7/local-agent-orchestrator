@@ -277,7 +277,7 @@ class SkillsTests(unittest.TestCase):
         tools = {"jsonrpc": "2.0", "id": 2, "method": "tools/list"}
         replies = self.mcp(init, tools, self.call(3, "list_skills", query="Writer"))
         schemas = {tool["name"]: tool["inputSchema"] for tool in replies[2]["tools"]}
-        self.assertEqual(len(schemas), 11)
+        self.assertEqual(len(schemas), 15)
         self.assertIn("read_artifact", replies[1]["instructions"])
         self.assertIn("skill_ids", schemas["submit_task"]["properties"])
         self.assertEqual(schemas["read_skill"]["required"], ["skill_id"])

@@ -27,6 +27,8 @@ jobs:
         run: python build_windows.py
       - name: Smoke test packaged application
         run: python smoke_windows.py
+      - name: Verify automatic skills through packaged MCP
+        run: python smoke_auto_skills.py
       - name: Package public files
         run: python package_release.py
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

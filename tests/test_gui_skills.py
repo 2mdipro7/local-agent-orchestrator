@@ -62,8 +62,26 @@ class SkillGuiTests(unittest.TestCase):
                 self.assertIn("Assigned skill snapshots", app.output_box.get("1.0", "end"))
                 app._clear_skills()
                 self.assertFalse(app.assigned_skills)
+                # The same task now works without assigning a skill in the UI.
+                self.assertTrue(app.auto_skills.get())
+                app._submit()
+                automatic = hub.list_tasks()[0]
+                self.assertEqual(automatic["skill_selection"]["mode"], "automatic")
+                self.assertEqual(automatic["skills"][0]["id"], skill_id)
+                app._load_task(automatic["id"])
+                self.assertIn("Skill matching decisions", app.output_box.get("1.0", "end"))
+                app.auto_skills.set(False)
+                app._save_auto_skills()
+                self.assertFalse(hub.config["auto_skills"])
+                app._submit()
+                self.assertEqual(hub.list_tasks()[0]["skills"], [])
+                for thread in hub._threads.values():
+                    thread.join(3)
+                self.assertFalse(errors, errors)
             finally:
                 app.close()
+                del app, root
+                __import__('gc').collect()
 
 
 if __name__ == "__main__":

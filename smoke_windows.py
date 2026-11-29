@@ -11,6 +11,7 @@ from agenthub import __version__
 from agenthub.install import install_to, register_default_hosts
 from agenthub.hosts import host_targets, SERVER
 from agenthub.connection_check import check_installed_server
+from agenthub.presentation_assets import PRESENTATION_FILES
 
 
 def main():
@@ -19,7 +20,7 @@ def main():
         home = Path(temp) / "data"
         messages = [
             {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
-                "protocolVersion": "2025-06-18", "clientInfo": {"name": "ReleaseSmoke"}}},
+                "protocolVersion": "2025-11-25", "clientInfo": {"name": "ReleaseSmoke"}}},
             {"jsonrpc": "2.0", "method": "notifications/initialized"},
             {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
             {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {
@@ -29,8 +30,11 @@ def main():
                                 input="".join(json.dumps(m) + "\n" for m in messages),
                                 capture_output=True, text=True, timeout=45, check=True)
         replies = {item["id"]: item for item in map(json.loads, result.stdout.splitlines())}
-        assert replies[1]["result"]["serverInfo"] == {"name": "local-agent-orchestrator", "version": __version__}
-        assert len(replies[2]["result"]["tools"]) == 11
+        identity = replies[1]["result"]["serverInfo"]
+        assert identity['name'] == 'local-agent-orchestrator' and identity['version'] == __version__
+        assert len(identity['icons']) == 2
+        assert all(len(tool['icons']) == 2 for tool in replies[2]['result']['tools'])
+        assert len(replies[2]["result"]["tools"]) == 15
         assert {"list_skills", "read_skill"} <= {tool["name"] for tool in replies[2]["result"]["tools"]}
         config = json.loads(replies[3]["result"]["content"][0]["text"])
         entry = config["mcpServers"]["local-agent-orchestrator"]
@@ -44,6 +48,7 @@ def main():
         profile = Path(temp) / 'fresh-user'
         env = {'LOCALAPPDATA': str(profile / 'AppData/Local'), 'APPDATA': str(profile / 'AppData/Roaming')}
         notes = register_default_hosts(install, home=profile, environ=env)
+        assert all((install / name).is_file() for name in PRESENTATION_FILES)
         assert len(notes) == 4 and all(': configured' in note for note in notes), notes
         for target in host_targets(profile, env):
             raw = Path(target['path']).read_text(encoding='utf-8')
@@ -62,7 +67,7 @@ def main():
         # using this disposable profile for the server's own local database.
         with patch.dict(os.environ, env):
             assert check_installed_server(install)['ok']
-    print("PASS: frozen GUI/MCP, eleven tools, disposable install, four fresh-profile handshakes, Codex timeout and install-time probe; no inference calls or real profile edits.")
+    print("PASS: frozen GUI/MCP, fifteen tools, disposable install, four fresh-profile handshakes, Codex timeout and install-time probe; no inference calls or real profile edits.")
 
 
 if __name__ == "__main__":

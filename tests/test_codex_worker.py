@@ -107,8 +107,80 @@ class CodexDiscoveryTests(unittest.TestCase):
         with self.assertRaises(ProviderError):
             worker.restricted_server_args('codex', 'catalog', ['bad.name'])
 
-    def test_rpc_turn_success_failure_and_forbidden_action(self):
+    def run_generation(self, output, cancel_event=None):
         from types import SimpleNamespace
+        proc = Process(output)
+        self.generation_process = proc
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, 'models_cache.json'), 'w', encoding='utf-8') as f:
+                json.dump({'models': [{'slug': 'chosen'}]}, f)
+            with patch.dict(os.environ, {'CODEX_HOME': tmp}), patch.object(worker.subprocess, 'run', return_value=SimpleNamespace(returncode=0, stdout=b'codex-cli 0.169.0-alpha.11.1')), patch.object(worker, '_list_server_names', return_value=[]), patch.object(worker.subprocess, 'Popen', return_value=proc), patch.object(worker, '_stop', side_effect=lambda p: p.wait()):
+                return worker.generate('codex', 'chosen', 'Reply READY', tmp, timeout=1,
+                                       cancel_event=cancel_event)
+
+    def test_supported_versions_match_verified_execution_contract(self):
+        self.assertEqual(worker.SUPPORTED_VERSIONS, ('codex-cli 0.169.0-alpha.11.1',))
+
+    def test_unverified_versions_stop_before_discovery_or_inference(self):
+        from types import SimpleNamespace
+        for version, exit_code in ((b'codex-cli 0.171.0-alpha.13.2', 0),
+                                   (b'codex-cli 0.169.0-alpha.11.2', 0),
+                                   (b'codex-cli 0.169.0-alpha.11.1', 1), (b'', 0)):
+            with self.subTest(version=version, exit_code=exit_code), patch.object(worker.subprocess, 'run', return_value=SimpleNamespace(returncode=exit_code, stdout=version)), patch.object(worker, '_list_server_names') as discover, patch.object(worker.subprocess, 'Popen') as popen:
+                with self.assertRaisesRegex(ProviderError, 'Unsupported Codex version') as error:
+                    worker.generate('codex', 'chosen', 'Reply READY', '.')
+                if b'0.171' in version:
+                    self.assertIn('docs/CODEX-COMPATIBILITY.md', str(error.exception))
+                discover.assert_not_called()
+                popen.assert_not_called()
+
+    def test_external_inventory_must_be_complete_disabled_and_tool_free(self):
+        prefix = reply(1, {}) + reply(2, {'account': {'type': 'chatgpt'}})
+        prefix += reply(3, {'model': 'chosen', 'modelProvider': 'openai', 'thread': {'id': 'thread'}})
+        cases = [
+            {'data': [{'runtimeStatus': 'ready', 'tools': {}}]},
+            {'data': [{'runtimeStatus': 'disabled', 'tools': {'unsafe': {}}}]},
+            {'data': [{'tools': {}}]},
+            {'data': [], 'nextCursor': 'more'},
+            {'data': None},
+        ]
+        for status in cases:
+            with self.subTest(status=status), self.assertRaisesRegex(ProviderError, 'external tools unavailable'):
+                self.run_generation(prefix + reply(4, status))
+            self.assertEqual(self.generation_process.returncode, -1)
+            requests = [json.loads(x) for x in self.generation_process.requests]
+            self.assertNotIn('turn/start', [x.get('method') for x in requests])
+
+    def test_server_tool_requests_rejected_during_startup_and_turn(self):
+        request = b'{"id":"tool-call","method":"item/tool/call","params":{}}\n'
+        prefix = reply(1, {}) + reply(2, {'account': {'type': 'chatgpt'}})
+        prefix += reply(3, {'model': 'chosen', 'modelProvider': 'openai', 'thread': {'id': 'thread'}})
+        for output in (request, prefix + reply(4, {'data': []}) + request):
+            with self.subTest(output=output), self.assertRaisesRegex(ProviderError, 'Unexpected Codex server request'):
+                self.run_generation(output)
+            self.assertEqual(self.generation_process.returncode, -1)
+
+    def test_rpc_errors_are_sanitized_and_child_is_stopped(self):
+        with self.assertRaisesRegex(ProviderError, '^Codex request failed$'):
+            self.run_generation(b'{"id":1,"error":{"message":"private provider detail"}}\n')
+        self.assertEqual(self.generation_process.returncode, -1)
+
+    def test_generation_deadline_and_runtime_cancel_stop_child(self):
+        # Three preflight clock reads precede the RPC read loop.
+        with patch.object(worker.time, 'monotonic', side_effect=[0, 0, 0, 2]):
+            with self.assertRaisesRegex(ProviderError, 'timed out'):
+                self.run_generation(b'')
+        self.assertEqual(self.generation_process.returncode, -1)
+        class CancelAfterStartup:
+            calls = 0
+            def is_set(self):
+                self.calls += 1
+                return self.calls > 1
+        with self.assertRaisesRegex(ProviderError, 'cancelled'):
+            self.run_generation(b'', cancel_event=CancelAfterStartup())
+        self.assertEqual(self.generation_process.returncode, -1)
+
+    def test_rpc_turn_success_failure_and_forbidden_action(self):
         def event(method, params):
             return (json.dumps({'method': method, 'params': params}) + '\n').encode()
         def run_case(model='chosen', terminal='completed', tool=False):
@@ -121,12 +193,7 @@ class CodexDiscoveryTests(unittest.TestCase):
             else:
                 out += event('item/completed', {'item': {'type': 'agentMessage', 'text': 'READY', 'phase': 'final_answer'}})
                 out += event('turn/completed', {'threadId': 'thread', 'turn': {'id': 'turn', 'status': terminal, 'error': None}})
-            proc = Process(out)
-            with tempfile.TemporaryDirectory() as tmp:
-                with open(os.path.join(tmp, 'models_cache.json'), 'w', encoding='utf-8') as f:
-                    json.dump({'models': [{'slug': 'chosen'}]}, f)
-                with patch.dict(os.environ, {'CODEX_HOME': tmp}), patch.object(worker.subprocess, 'run', return_value=SimpleNamespace(returncode=0, stdout=b'codex-cli 0.169.0-alpha.11.1')), patch.object(worker, '_list_server_names', return_value=[]), patch.object(worker.subprocess, 'Popen', return_value=proc), patch.object(worker, '_stop', side_effect=lambda p: p.wait()):
-                    return worker.generate('codex', 'chosen', 'Reply READY', tmp, timeout=1)
+            return self.run_generation(out)
         self.assertEqual(run_case()['text'], 'READY')
         self.assertIsNone(run_case()['observed_model'])
         with self.assertRaisesRegex(ProviderError, 'mismatch'):

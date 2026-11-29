@@ -10,6 +10,7 @@ import tkinter as tk
 from tkinter import messagebox, ttk
 
 from . import __version__
+from .presentation_assets import PRESENTATION_FILES
 from .providers import _system_tool
 from .fileio import check_write_path as _check_install_path, atomic_write as _atomic_install_write
 
@@ -36,6 +37,9 @@ def install_to(destination=None, *, payload_app=None, payload_worker=None, regis
     if not app.is_file() or not worker.is_file():
         raise ValueError("Installer payload is incomplete; use the packaged Setup executable")
     documents = ("README.md", "HOST-CONNECTIONS.md", "LICENSE", "THIRD-PARTY-NOTICES.txt", "SECURITY.md", "CONTRIBUTING.md", "TEST-RESULTS.md", "CHANGELOG.md", "SECOND-PC-TEST.md", "SHARED-SKILLS.md", "CODE-SIGNING.md", "PRIVACY.md", "assets/README.md", "assets/architecture-banner.png", "assets/download-windows.svg")
+    documents += PRESENTATION_FILES
+    documents += ('docs/INSIGHTS.md', 'docs/CODEX-COMPATIBILITY.md', 'docs/ICONS-AND-STATUS.md',
+                  'workflow-kits/customer-case-study/SKILL.md', 'workflow-kits/customer-case-study/README.md')
     # Preflight every destination before changing any installed file.
     for filename in ("LocalAgentOrchestrator.exe", "LocalAgentOrchestratorMCP.exe", "setup-report.json", *documents):
         _check_install_path(target / filename)
@@ -106,11 +110,15 @@ def register_default_hosts(path, *, home=None, environ=None, detailed=False):
     return [item['name'] + ': ' + item['status'] + (' — ' + item['reason'] if item['reason'] else '') for item in outcomes]
 
 
-def setup_installation(*, connect=True, progress=lambda message: None):
+def setup_installation(*, connect=True, codex_runtime=False, progress=lambda message: None):
     """Install, register selected hosts and check the installed server."""
     from .connection_check import check_installed_server
     progress("Installing files and shortcuts…")
     path = install_to()
+    runtime = {'status': 'skipped', 'ok': True}
+    if codex_runtime:
+        from .codex_runtime import provision_codex_runtime
+        runtime = provision_codex_runtime(progress)
     progress("Configuring host connections…")
     try:
         hosts = register_default_hosts(path, detailed=True) if connect else []
@@ -121,8 +129,8 @@ def setup_installation(*, connect=True, progress=lambda message: None):
     probe = check_installed_server(path)
     report = {"version": __version__, "executable": str(path / "LocalAgentOrchestratorMCP.exe"),
               "host_registration": "attempted" if connect else "skipped",
-              "hosts": hosts, "probe": probe}
-    report["ok"] = probe["ok"] and all(h["status"] != "unchanged" for h in hosts)
+              "hosts": hosts, "probe": probe, 'codex_runtime': runtime}
+    report["ok"] = probe["ok"] and runtime['ok'] and all(h["status"] != "unchanged" for h in hosts)
     try:
         _atomic_install_write(path / "setup-report.json", data=(json.dumps(report, indent=2) + "\n").encode('utf-8'))
     except (OSError, ValueError):
@@ -134,7 +142,7 @@ def setup_installation(*, connect=True, progress=lambda message: None):
 def installer_ui():
     root = tk.Tk()
     root.title("Install Local Agent Orchestrator")
-    root.geometry("650x550")
+    root.geometry("690x620")
     root.resizable(False, False)
     frame = ttk.Frame(root, padding=30)
     frame.pack(fill="both", expand=True)
@@ -147,6 +155,9 @@ def installer_ui():
     connect_hosts = tk.BooleanVar(value=True)
     check = ttk.Checkbutton(frame, text="Configure Claude Desktop, Claude Code, Codex and Antigravity", variable=connect_hosts)
     check.pack(anchor="w")
+    setup_runtime = tk.BooleanVar(value=True)
+    runtime_check = ttk.Checkbutton(frame, text='Download compatible Codex worker runtime (129 MB; existing Codex sign-in required)', variable=setup_runtime)
+    runtime_check.pack(anchor='w', pady=5)
     status = ttk.Label(frame, text="Ready to install")
     status.pack(anchor="w", pady=(10, 0))
     events = queue.Queue()
@@ -163,10 +174,14 @@ def installer_ui():
                     busy = False
                     button.config(state="normal")
                     check.config(state="normal")
+                    runtime_check.config(state='normal')
                     lines = [h['name'] + ': ' + h['status'] + ((' — ' + h['reason']) if h['reason'] else '') for h in value['hosts']]
                     if value['host_registration'] == 'skipped':
                         lines.append('Host configuration skipped')
                     lines.append(value['probe']['status'])
+                    lines.append('Codex worker runtime: ' + value['codex_runtime']['status'])
+                    if not value['codex_runtime']['ok']:
+                        lines.append(value['codex_runtime']['error'])
                     if value['host_registration'] == 'attempted':
                         lines.append('Restart configured hosts to load the connection.')
                     lines.append('Setup report: ' + str(Path(value['executable']).parent / 'setup-report.json'))
@@ -180,6 +195,7 @@ def installer_ui():
                     busy = False
                     button.config(state="normal")
                     check.config(state="normal")
+                    runtime_check.config(state='normal')
                     status.config(text="Setup could not finish; you can retry")
                     messagebox.showerror("Installation could not finish", "Close running copies and try again. " + value, parent=root)
         except queue.Empty:
@@ -193,10 +209,12 @@ def installer_ui():
         busy = True
         button.config(state="disabled")
         check.config(state="disabled")
+        runtime_check.config(state='disabled')
         connect = connect_hosts.get()
+        runtime = setup_runtime.get()
         def work():
             try:
-                result = setup_installation(connect=connect, progress=lambda value: events.put(("progress", value)))
+                result = setup_installation(connect=connect, codex_runtime=runtime, progress=lambda value: events.put(("progress", value)))
                 events.put(("done", result))
             except Exception:
                 events.put(("error", "Check the installation folder and permissions."))

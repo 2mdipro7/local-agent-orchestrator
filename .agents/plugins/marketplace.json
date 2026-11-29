@@ -1,0 +1,10 @@
+{
+  "name": "local-agent-orchestrator",
+  "interface": {"displayName": "Local Agent Orchestrator"},
+  "plugins": [{
+    "name": "local-agent-orchestrator",
+    "source": {"source": "local", "path": "./plugin"},
+    "policy": {"installation": "AVAILABLE", "authentication": "ON_INSTALL"},
+    "category": "Productivity"
+  }]
+}

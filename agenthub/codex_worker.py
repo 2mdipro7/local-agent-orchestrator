@@ -20,6 +20,9 @@ from .providers import ProviderError, _system_tool
 
 _MAX_LINE = 2 * 1024 * 1024
 _MAX_PAGES = 100
+# Public diagnostic contract: listing a CLI/model is separate from verified
+# response-only execution. Add versions only after capability verification.
+SUPPORTED_VERSIONS = ('codex-cli 0.169.0-alpha.11.1',)
 
 
 def _stop(proc):
@@ -253,8 +256,10 @@ def generate(executable, model, prompt, output_dir, timeout=120, cancel_event=No
         # A names-only CLI query excludes plugin-generated servers before
         # individual child overrides are constructed.
         version = subprocess.run([executable, '--version'], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=min(5, max(.1, deadline-time.monotonic())), creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0), check=False)
-        if version.returncode or version.stdout.strip() != b'codex-cli 0.169.0-alpha.11.1':
-            raise ProviderError('Unsupported Codex version')
+        if version.returncode or version.stdout.strip() not in tuple(v.encode('ascii') for v in SUPPORTED_VERSIONS):
+            if version.stdout.strip() == b'codex-cli 0.171.0-alpha.13.2':
+                raise ProviderError('Unsupported Codex version: 0.171.0-alpha.13.2; effective response-only tool state cannot be verified. See docs/CODEX-COMPATIBILITY.md')
+            raise ProviderError('Unsupported Codex version; verified worker versions: ' + ', '.join(SUPPORTED_VERSIONS))
         names = _list_server_names(executable, min(10, max(.1, deadline-time.monotonic())), _NARROW_FEATURES)
         cache = Path(os.environ.get('CODEX_HOME', str(Path.home() / '.codex'))) / 'models_cache.json'
         try:

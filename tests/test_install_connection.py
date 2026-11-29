@@ -30,7 +30,9 @@ version = "wrong" if mode == "version" else sys.argv[2]
 if mode == "oversize":
     print("x" * 270000, flush=True)
     sys.exit()
-print(json.dumps({"jsonrpc":"2.0", "id":1, "result":{"protocolVersion":"bad" if mode == "protocol" else "2025-03-26", "capabilities":{} if mode == "capabilities" else {"tools":{}}, "serverInfo":{"name":"local-agent-orchestrator", "version":version}}}), flush=True)
+identity = {"name":"wrong" if mode == "name" else "local-agent-orchestrator", "version":version}
+if mode == "metadata": identity.update(title="Local Agent Orchestrator", icons=[])
+print(json.dumps({"jsonrpc":"2.0", "id":1, "result":{"protocolVersion":"bad" if mode == "protocol" else "2025-03-26", "capabilities":{} if mode == "capabilities" else {"tools":{}}, "serverInfo":identity}}), flush=True)
 if mode == "version": sys.exit()
 assert json.loads(sys.stdin.readline())["method"] == "notifications/initialized"
 assert json.loads(sys.stdin.readline())["method"] == "tools/list"
@@ -69,6 +71,8 @@ print(json.dumps({"jsonrpc":"2.0", "id":2, "result":{"tools":[{"name":n} for n i
 
     def test_protocol_and_validation(self):
         self.assertTrue(self.run_fixture('ok')['ok'])
+        self.assertTrue(self.run_fixture('metadata')['ok'])
+        self.assertFalse(self.run_fixture('name')['ok'])
         self.assertFalse(self.run_fixture('version')['ok'])
         self.assertFalse(self.run_fixture('missing')['ok'])
         self.assertFalse(self.run_fixture('exit')['ok'])

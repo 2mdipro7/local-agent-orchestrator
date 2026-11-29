@@ -17,6 +17,8 @@ from tkinter import filedialog, messagebox, ttk
 
 from . import __version__
 from .core import local_url
+from .insights import PROFILES, PURPOSES
+from .insights_ui import InsightsUI
 
 
 PROVIDER_LABELS = {
@@ -32,7 +34,7 @@ DEFAULT_URLS = {
 }
 
 
-class App(ttk.Frame):
+class App(InsightsUI, ttk.Frame):
     """Embeddable application frame; constructing it does not start mainloop."""
 
     def __init__(self, hub, mcp_executable: str = "", master=None):
@@ -97,9 +99,11 @@ class App(ttk.Frame):
         self.notebook = ttk.Notebook(body)
         self.notebook.pack(fill="both", expand=True)
         self.pages = {}
-        for name in ("Overview", "Models", "Skills", "Run task", "Tasks & review", "Settings", "Connections"):
+        self.page_tabs = {}
+        for name in ("Overview", "Models", "Skills", "Run task", "Tasks & review", "Diagnostics", "Insights", "Settings", "Connections"):
             page = ttk.Frame(self.notebook, padding=19)
             self.notebook.add(page, text=name)
+            self.page_tabs[name] = page
             self.pages[name] = self._scrollable(page) if name in ("Run task", "Settings") else page
         self._overview()
         self._models()
@@ -108,6 +112,7 @@ class App(ttk.Frame):
         self._tasks()
         self._settings()
         self._connections()
+        self._insights_views()
         self.status = tk.StringVar(value="Ready. Refresh models when your providers are configured.")
         ttk.Label(body, textvariable=self.status, style="Muted.TLabel", padding=(2, 10, 0, 0)).pack(fill="x")
 
@@ -237,9 +242,14 @@ class App(ttk.Frame):
 
     def _skills(self):
         page = self.pages["Skills"]
-        self._heading(page, "Shared skills", "Find guidance from your Codex and Claude folders or a shared library. Only skills you assign are included in a worker request.")
+        self._heading(page, "Shared skills", "Match installed skills to each task automatically, or assign specific skills yourself. Assigned skill text is included in the worker request.")
+        self.auto_skills = tk.BooleanVar(value=self.hub.config.get("auto_skills", True))
+        ttk.Checkbutton(page, text="Automatically apply relevant shared skills to tasks", variable=self.auto_skills,
+                        command=self._save_auto_skills).pack(anchor="w")
+        ttk.Label(page, text="Cloud tasks send matched skill text to the selected provider. Keep secrets out of skill files.",
+                  style="Muted.TLabel").pack(anchor="w")
         self.host_skills = tk.BooleanVar(value=self.hub.config.get("discover_host_skills", True))
-        ttk.Checkbutton(page, text="Discover existing Codex and Claude skills", variable=self.host_skills,
+        ttk.Checkbutton(page, text="Discover existing Codex, Claude and .agents skills", variable=self.host_skills,
                         command=self._save_skill_discovery).pack(anchor="w")
         folders = ttk.Frame(page)
         folders.pack(fill="x", pady=(6, 4))
@@ -290,6 +300,15 @@ class App(ttk.Frame):
         config = copy.deepcopy(self.hub.config)
         config["discover_host_skills"] = self.host_skills.get()
         self._save_skill_config(config)
+
+    def _save_auto_skills(self):
+        config = copy.deepcopy(self.hub.config)
+        config["auto_skills"] = self.auto_skills.get()
+        try:
+            self.hub.save_config(config)
+        except Exception as exc:
+            self.auto_skills.set(self.hub.config.get("auto_skills", True))
+            self._error("Could not save skill matching preference", exc)
 
     def _add_skill_root(self):
         folder = filedialog.askdirectory(parent=self.root, title="Choose a folder containing skills", mustexist=True)
@@ -385,7 +404,7 @@ class App(ttk.Frame):
 
     def _clear_skills(self):
         self.assigned_skills.clear()
-        self.assigned_skill_note.set("No shared skills assigned. Choose skills in the Skills tab.")
+        self.assigned_skill_note.set("No explicit skills assigned. Automatic matching follows your Skills setting.")
 
     def _run_task(self):
         page = self.pages["Run task"]
@@ -395,16 +414,28 @@ class App(ttk.Frame):
         self.provider = tk.StringVar()
         self.model = tk.StringVar()
         self.kind = tk.StringVar(value="text")
+        self.task_profile = tk.StringVar(value='general')
+        self.task_purpose = tk.StringVar(value='work')
+        self.revision_of = tk.StringVar()
         self.provider_pick = ttk.Combobox(form, textvariable=self.provider, state="readonly", width=23)
         self.model_pick = ttk.Combobox(form, textvariable=self.model, state="readonly", width=43)
         for col, (label, widget) in enumerate((
             ("Provider", self.provider_pick), ("Model", self.model_pick),
-            ("Task kind", ttk.Combobox(form, textvariable=self.kind, values=("text", "image"), state="readonly", width=12))
+            ("Task kind", ttk.Combobox(form, textvariable=self.kind, values=("text", "image"), state="readonly", width=12)),
+            ('Task profile', ttk.Combobox(form, textvariable=self.task_profile, values=PROFILES, state='readonly', width=13))
         )):
             ttk.Label(form, text=label).grid(row=0, column=col, sticky="w", padx=(0, 12))
             widget.grid(row=1, column=col, sticky="ew", padx=(0, 12), pady=(5, 12))
         form.columnconfigure(1, weight=1)
         self.provider_pick.bind("<<ComboboxSelected>>", self._provider_changed)
+        purpose_row = ttk.Frame(page)
+        purpose_row.pack(fill='x', pady=(0, 8))
+        ttk.Label(purpose_row, text='Purpose').pack(side='left', padx=(0, 8))
+        ttk.Combobox(purpose_row, textvariable=self.task_purpose, values=PURPOSES, state='readonly', width=14).pack(side='left')
+        ttk.Label(purpose_row, text='Verification and benchmarks stay out of normal performance rankings.', style='Muted.TLabel').pack(side='left', padx=10)
+        self.revision_note = tk.StringVar(value='New task')
+        ttk.Label(page, textvariable=self.revision_note, style='Muted.TLabel').pack(anchor='w')
+        ttk.Button(page, text='Clear revision link', command=self._clear_revision).pack(anchor='w', pady=(0, 6))
         self.workspace = tk.StringVar(value=str(Path.cwd()))
         pathrow = ttk.Frame(page)
         pathrow.pack(fill="x", pady=(0, 10))
@@ -427,12 +458,15 @@ class App(ttk.Frame):
         ttk.Button(attach, text="Clear attachments", command=self._clear_attachments).pack(side="left")
         self.attachment_note = tk.StringVar(value="No files attached.")
         ttk.Label(page, textvariable=self.attachment_note, wraplength=1000, style="Muted.TLabel").pack(anchor="w", pady=(3, 10))
-        self.assigned_skill_note = tk.StringVar(value="No shared skills assigned. Choose skills in the Skills tab.")
+        self.assigned_skill_note = tk.StringVar(value="No explicit skills assigned. Automatic matching follows your Skills setting.")
         ttk.Label(page, textvariable=self.assigned_skill_note, wraplength=1000).pack(anchor="w", pady=(0, 5))
         skill_actions = ttk.Frame(page)
         skill_actions.pack(fill="x", pady=(0, 10))
         ttk.Button(skill_actions, text="Choose shared skills", command=lambda: self.notebook.select(self.pages["Skills"])).pack(side="left", padx=(0, 8))
         ttk.Button(skill_actions, text="Clear assigned skills", command=self._clear_skills).pack(side="left")
+        ttk.Button(skill_actions, text='Preview automatic matches', command=self._preview_task_skills).pack(side='left', padx=8)
+        self.skill_preview_text = self._text(page, height=3, editable=False)
+        self._put(self.skill_preview_text, 'Preview shows skill names and matching reasons. Explicit assignments override automatic choices.')
         self.allow_cloud = tk.BooleanVar(value=False)
         ttk.Checkbutton(page, variable=self.allow_cloud, text="Allow this task to use the configured cloud/API or subscription provider").pack(anchor="w")
         ttk.Label(page, text="Task data leaves this PC. Your own provider account may be charged or use its subscription allowance.",
@@ -450,6 +484,7 @@ class App(ttk.Frame):
         ttk.Button(actions, text="Refresh tasks", command=self._refresh_tasks).pack(side="left")
         self.cancel_button = ttk.Button(actions, text="Cancel selected task", command=self._cancel_task, state="disabled")
         self.cancel_button.pack(side="left", padx=8)
+        ttk.Button(actions, text='Prepare revision', command=self._prepare_revision).pack(side='left')
         self.detail_tabs = ttk.Notebook(page)
         self.detail_tabs.pack(fill="both", expand=True)
         output = ttk.Frame(self.detail_tabs, padding=10)
@@ -478,6 +513,9 @@ class App(ttk.Frame):
         ttk.Label(review, text="Limitations or skipped checks (optional; separate with semicolons)").pack(anchor="w")
         self.limitations = tk.StringVar()
         ttk.Entry(review, textvariable=self.limitations).pack(fill="x", pady=(5, 7))
+        ttk.Label(review, text='Measured review effort in minutes (optional; leave blank if unknown)').pack(anchor='w')
+        self.review_minutes = tk.StringVar()
+        ttk.Entry(review, textvariable=self.review_minutes, width=12).pack(anchor='w', pady=(5, 7))
         bottom = ttk.Frame(review)
         bottom.pack(fill="x")
         self.decision = tk.StringVar(value="revision_required")
@@ -582,6 +620,9 @@ class App(ttk.Frame):
         try:
             while True:
                 event, payload = self.events.get_nowait()
+                if event.startswith('insights:'):
+                    self._insight_event(event, payload)
+                    continue
                 if event.startswith("skills"):
                     self._skill_event(event, payload)
                     continue
@@ -618,6 +659,8 @@ class App(ttk.Frame):
 
     def _model_status(self, model):
         provider, mid = model.get("provider", ""), self._model_id(model)
+        if model.get('execution_supported') is False:
+            return {'state': 'unsupported', 'reason': model.get('compatibility_reason') or 'Worker execution is not supported by this installation.'}
         if model.get("status") in ("unavailable", "discovery_only") or not mid:
             return {"state": "unavailable", "reason": model.get("reason") or "Unavailable for text testing; check provider setup."}
         modality = model.get("modality", model.get("modalities", "text"))
@@ -702,7 +745,7 @@ class App(ttk.Frame):
             self.status.set("Model discovery finished.")
 
     def _selectable_models(self):
-        return [m for m in self.models if m.get("status") not in ("unavailable", "discovery_only") and (m.get("id") or m.get("model"))]
+        return [m for m in self.models if m.get("status") not in ("unavailable", "discovery_only") and m.get('execution_supported') is not False and (m.get("id") or m.get("model"))]
 
     def _provider_changed(self, _event=None):
         models = [self._model_id(m) for m in self._selectable_models() if m.get("provider") == self.provider.get()]
@@ -759,9 +802,11 @@ class App(ttk.Frame):
             result = self.hub.submit_task(self.provider.get(), self.model.get(), prompt, self.workspace.get().strip(),
                 lead_id=self.lead_id.get().strip() or "desktop-user", task_kind=self.kind.get(),
                 source_files=list(self.source_files), images=list(self.images), allow_cloud=self.allow_cloud.get(),
-                skill_ids=list(self.assigned_skills))
+                skill_ids=list(self.assigned_skills), task_profile=self.task_profile.get(), purpose=self.task_purpose.get(),
+                revision_of=self.revision_of.get() or None)
             self.allow_cloud.set(False)
             self._clear_skills()
+            self._clear_revision()
             self.status.set(f"Task submitted: {result['id']}")
             self._refresh_tasks()
             self.notebook.select(self.pages["Tasks & review"])
@@ -822,6 +867,8 @@ class App(ttk.Frame):
         text += "\nRequested task\n" + str(task.get("prompt", ""))
         if task.get("skills"):
             text += "\n\nAssigned skill snapshots\n" + json.dumps(task["skills"], ensure_ascii=False, indent=2)
+        if task.get("skill_selection"):
+            text += "\n\nSkill matching decisions\n" + json.dumps(task["skill_selection"], ensure_ascii=False, indent=2)
         text += "\n\nResult\n" + str(task.get("result_text") or "No output returned yet.")
         if task.get("error"):
             text += "\n\nRun error\n" + str(task["error"])
@@ -851,7 +898,32 @@ class App(ttk.Frame):
             self.review_summary.delete("1.0", "end")
             self.boundary.set("")
             self.limitations.set("")
+            self.review_minutes.set('')
             self.decision.set("revision_required")
+
+    def _clear_revision(self):
+        self.revision_of.set('')
+        self.revision_note.set('New task')
+
+    def _prepare_revision(self):
+        if not self.selected_task:
+            return self._warning('Choose a completed task', 'Select a completed task to prepare a revision.')
+        task = self.hub.get_task(self.selected_task)
+        if task['status'] in ('queued', 'running'):
+            return self._warning('Task still active', 'Wait for completion or cancellation and inspect the output before revising.')
+        self.revision_of.set(task['id'])
+        self.revision_note.set('Revision of ' + task['id'])
+        self.workspace.set(task['workspace'])
+        self.lead_id.set(task['lead_id'])
+        self.task_profile.set(task.get('task_profile') or 'general')
+        self.task_purpose.set(task.get('purpose') or 'work')
+        self.prompt.delete('1.0', 'end')
+        self.prompt.insert('1.0', task['prompt'])
+        self._clear_attachments()
+        self._clear_skills()
+        self.allow_cloud.set(False)
+        self.notebook.select(self.page_tabs['Run task'])
+        self.status.set('Revision prepared. Add specific feedback and select the sources and worker before submitting.')
 
     def _cancel_task(self):
         if self.selected_task:
@@ -875,6 +947,8 @@ class App(ttk.Frame):
         try:
             evidence = {"summary": summary, "criteria": criteria, "boundary_review": boundary,
                         "limitations": [s.strip() for s in self.limitations.get().split(";") if s.strip()]}
+            if self.review_minutes.get().strip():
+                evidence['review_minutes'] = float(self.review_minutes.get())
             self.hub.review_task(self.selected_task, self.lead_id.get().strip(), self.decision.get(), evidence)
             self.status.set(f"Review recorded: {self.decision.get()}.")
             self._refresh_tasks()

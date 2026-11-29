@@ -21,11 +21,11 @@ import uuid
 from .providers import ProviderManager, ProviderError, _endpoint, _image_type
 from .secrets import SecretStore
 from .fileio import atomic_write
-from .skills import SKILL_GUIDANCE, SkillLibrary, _check_path, validate_config as validate_skill_config
+from .skills import MAX_AUTO_SKILLS, SKILL_GUIDANCE, SkillLibrary, _check_path, validate_config as validate_skill_config
 
 DEFAULTS = {
     "max_workers": 4, "max_gpu_jobs": 1, "timeout_seconds": 120,
-    "discover_host_skills": True, "skill_roots": [],
+    "discover_host_skills": True, "skill_roots": [], "auto_skills": True,
     "providers": {
         "ollama": {"enabled": True, "base_url": "http://127.0.0.1:11434"},
         "lmstudio": {"enabled": True, "base_url": "http://127.0.0.1:1234/v1"},
@@ -196,6 +196,12 @@ class Hub:
                 raise ValueError("Unknown provider settings")
             if any(k.lower() in ("key", "api_key", "apikey", "password", "token", "secret") for k in values):
                 raise ValueError("Store API keys in the encrypted credential store, not settings")
+            capabilities = values.get('model_capabilities', {})
+            if (not isinstance(capabilities, dict) or len(capabilities) > 2000
+                    or any(not isinstance(mid, str) or not isinstance(caps, list)
+                           or any(c not in ('text', 'image_input', 'image_generation') for c in caps)
+                           for mid, caps in capabilities.items())):
+                raise ValueError('Model capabilities must map model IDs to text/image_input/image_generation lists')
             endpoint = values.get("base_url")
             if endpoint:
                 _endpoint(endpoint)
@@ -220,11 +226,66 @@ class Hub:
     def discover_models(self):
         return self.providers.discover()
 
+    def diagnose_providers(self):
+        from .diagnostics import snapshot
+        return snapshot(self)
+
+    def _insight_tasks(self):
+        # Read metadata only, never prompts, source snapshots or response text.
+        fields = ('id', 'provider', 'model', 'observed_model', 'kind', 'task_profile', 'purpose',
+                  'status', 'review_status', 'created_at', 'started_at', 'completed_at',
+                  'model_check', 'revision_of', 'provider_evidence', 'usage')
+        selected = ','.join("json_extract(payload,'$.%s') AS %s" % (key, key) for key in fields)
+        selected += ",json_extract(payload,'$.lead_review.reviewed_at') AS reviewed_at"
+        selected += ",json_extract(payload,'$.lead_review.evidence.review_minutes') AS review_minutes"
+        with self._db() as db:
+            rows = db.execute('SELECT ' + selected + " FROM jobs ORDER BY CASE WHEN "
+                              "coalesce(json_extract(payload,'$.purpose'),'work')='work' AND "
+                              "coalesce(json_extract(payload,'$.model_check'),0)=0 THEN 0 ELSE 1 END, "
+                              'created DESC LIMIT 5001').fetchall()
+        result = []
+        for row in rows[:5000]:
+            task = dict(row)
+            for key in ('provider_evidence', 'usage'):
+                task[key] = json.loads(task[key]) if task[key] else {}
+            task['lead_review'] = {'reviewed_at': task.pop('reviewed_at'), 'evidence': {'review_minutes': task.pop('review_minutes')}}
+            result.append(task)
+        return result, len(rows) > 5000
+
+    def performance_report(self, days=30):
+        from .insights import performance_report
+        tasks, truncated = self._insight_tasks()
+        result = performance_report(tasks, days=days)
+        result['history_truncated'] = truncated
+        result['history_limit'] = 5000
+        result['history_policy'] = 'Work records take priority over verification and benchmark records within the 5000-row limit.'
+        result['omitted_groups'] = max(0, len(result['groups']) - 200)
+        result['groups'] = result['groups'][:200]
+        return result
+
+    def recommend_workers(self, **kwargs):
+        from .insights import recommend
+        models = self.discover_models()
+        tasks, truncated = self._insight_tasks()
+        evidence = {p: self._provider_evidence(p) for p in self.config['providers']}
+        result = recommend(models, self.config, tasks, evidence, **kwargs)
+        result['history_truncated'] = truncated
+        return result
+
     def list_skills(self, query="", offset=0, limit=50, refresh=False):
         return self.skills.list(self.config, query, offset, limit, refresh)
 
     def read_skill(self, skill_id, resource=None):
         return self.skills.read(self.config, skill_id, resource)
+
+    def preview_skills(self, prompt):
+        if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 8000:
+            raise ValueError('Provide a task description of 1–8000 characters')
+        candidates, audit = self.skills.automatic_candidates(self.config, prompt)
+        return {'automatic_enabled': self.config.get('auto_skills', True),
+                'candidates': [{k: item.get(k) for k in ('id', 'name', 'description', 'score', 'matched_terms', 'reason')}
+                               for item in candidates[:10]], 'catalog': audit,
+                'notice': 'Metadata matches only. Explicit assignments override these; complete prompt budget, policy and file integrity are checked at submission.'}
 
     def list_tasks(self):
         with self._db() as db:
@@ -277,9 +338,21 @@ class Hub:
         except FileNotFoundError:
             credential_revision = None
         config = deepcopy(self.config["providers"].get(provider, {}))
-        # External CLI installs and accounts may change without saved settings.
-        # Do not probe executables or accounts when displaying a saved result.
-        return {"provider_config": config, "credential_revision": credential_revision}
+        executable_revision = None
+        if provider in ('claude', 'codex', 'antigravity', 'opencode'):
+            # Status views must never launch CLI/OS discovery or hash a runtime.
+            # Inspect only an explicit path or a path already resolved by discovery.
+            path = config.get('executable')
+            if not path or not Path(path).is_absolute() or not Path(path).is_file():
+                path = getattr(self.providers, '_resolved_executables', {}).get(provider)
+            if path:
+                try:
+                    info = Path(path).stat()
+                    executable_revision = [str(Path(path).resolve()), info.st_size, info.st_mtime_ns]
+                except OSError:
+                    pass
+        # File identity invalidates stale tests after CLI updates. It cannot detect account switches.
+        return {"provider_config": config, "credential_revision": credential_revision, 'executable_revision': executable_revision}
 
     def model_test_statuses(self, model_keys):
         """Read saved jobs once and return response-test status for exact model keys."""
@@ -327,9 +400,19 @@ class Hub:
 
     def submit_task(self, provider, model, prompt, workspace, *, lead_id="desktop-user", task_kind="text",
                     source_files=None, images=None, allow_cloud=False, acceptance_criteria=None,
-                    skill_ids=None, skill_resources=None, _model_check=False):
+                    skill_ids=None, skill_resources=None, auto_skills=None, task_profile='general',
+                    purpose='work', revision_of=None, _model_check=False):
         if os.environ.get('LOCAL_AGENT_ORCHESTRATOR_WORKER') == '1':
             raise PermissionError('Delegated workers cannot submit further tasks')
+        from .insights import PROFILES, PURPOSES
+        if task_profile not in PROFILES or purpose not in PURPOSES:
+            raise ValueError('Choose a supported task profile and purpose')
+        if revision_of is not None:
+            if not isinstance(revision_of, str) or not re.fullmatch('[0-9a-f]{32}', revision_of):
+                raise ValueError('Revision parent must be an existing task ID')
+            parent = self.get_task(revision_of)
+            if parent['status'] in ('queued', 'running'):
+                raise ValueError('Inspect and finish the parent task before submitting a revision')
         if provider not in self.config["providers"] or not self.config["providers"][provider].get("enabled"):
             raise ValueError("Choose an enabled provider")
         if provider == "opencode":
@@ -347,11 +430,18 @@ class Hub:
         workspace = Path(workspace).resolve(strict=True)
         if not workspace.is_dir() or workspace == Path(workspace.anchor) or workspace == Path.home():
             raise ValueError("Select a task folder, not a drive or home root")
+        if revision_of and (parent['lead_id'] != lead_id or Path(parent['workspace']) != workspace):
+            raise ValueError('A revision must use the parent task workspace and lead audit label')
         cfg = deepcopy(self.config)
+        if auto_skills is not None and type(auto_skills) is not bool:
+            raise ValueError("auto_skills must be true or false")
+        automatic = cfg.get("auto_skills", True) if auto_skills is None else auto_skills
         pcfg = cfg["providers"][provider]
         is_local = provider in ("ollama", "lmstudio") or (provider == "openai_compatible" and local_url(pcfg.get("base_url", "")))
         if provider == "ollama" and (model.lower().endswith("-cloud") or ":cloud" in model.lower()):
             is_local = False
+        if provider == 'ollama' and is_local and hasattr(self.providers, 'is_model_local'):
+            is_local = self.providers.is_model_local(provider, model)
         if not is_local and allow_cloud is not True:
             raise ValueError("This task leaves the PC or uses a subscribed/API service. Explicit cloud authorization is required.")
         criteria = acceptance_criteria or [ACCEPTANCE]
@@ -384,18 +474,55 @@ class Hub:
         if sum(len(raw) for raw, _ in image_snapshots) > 24 * 1024 * 1024:
             raise ValueError("Combined image inputs exceed the 24 MB task limit")
         skills = self.skills.snapshots(cfg, skill_ids, skill_resources)
-        skill_text = ""
+        # Explicit selections are authoritative; do not mix in inferred instructions.
+        mode = "explicit" if skill_ids else "automatic" if automatic and not _model_check else "disabled"
+        if re.search(r"\b(?:no skills|do not (?:use|apply|select) (?:any |shared )?skills|without (?:any |shared )?skills)\b", prompt, re.I):
+            mode = "explicit" if skill_ids else "disabled"
+        selection_audit = {"mode": mode, "selected": [], "skipped": []}
+
+        def skill_block(selection):
+            return ("\n<selected_skill name=" + json.dumps(selection["name"]) + " file="
+                    + json.dumps(selection["relative_path"]) + ">\n" + selection["content"] + "\n</selected_skill>\n")
+
+        base_prompt = GUARDRAILS + "\nLEAD TASK:\n" + prompt + "\nACCEPTANCE:\n" + "\n".join('- ' + x for x in criteria) + source_text
+
+        def assemble(selections):
+            return base_prompt + "".join(skill_block(item) for item, _ in selections) + (SKILL_GUIDANCE if selections else "")
+
+        if len(assemble(skills)) > 8000:
+            raise ValueError("Complete prompt exceeds 8,000 characters. Shorten or split the task; nothing was truncated or sent.")
+        if mode == "automatic":
+            candidates, discovery = self.skills.automatic_candidates(cfg, prompt)
+            selection_audit.update(discovery)
+            selection_audit["matched_count"] = len(candidates)
+            for entry in candidates[:32]:
+                evidence = {key: entry[key] for key in ("id", "name", "score", "matched_terms", "reason")}
+                if len(skills) >= MAX_AUTO_SKILLS:
+                    selection_audit["skipped"].append({**evidence, "skip_reason": "selection_limit"})
+                    continue
+                try:
+                    snapshot = self.skills.automatic_snapshot(entry)
+                except (OSError, ValueError):
+                    # A failed read is never retried by copying or changing routes.
+                    selection_audit["skipped"].append({**evidence, "skip_reason": "unavailable_changed_policy_or_sensitive"})
+                    continue
+                if len(assemble([*skills, snapshot])) > 8000:
+                    selection_audit["skipped"].append({**evidence, "skip_reason": "prompt_budget"})
+                    continue
+                skills.append(snapshot)
+                selection_audit["selected"].append({**evidence, "sha256": snapshot[0]["sha256"]})
+            selection_audit["outcome"] = "selected" if skills else "no_suitable_skill_fits"
+        elif mode == "explicit":
+            selection_audit["selected"] = [{"id": item["id"], "name": item["name"], "reason": "explicit_assignment",
+                                            "sha256": item["sha256"]} for item, _ in skills if item["relative_path"] == "SKILL.md"]
         skill_metadata = []
         for index, (selection, _) in enumerate(skills, 1):
             metadata = dict(selection)
-            content = metadata.pop("content")
+            metadata.pop("content")
             relative_path = selection["relative_path"]
             artifact = f"skills/{index:02d}/{Path(relative_path).name}"
             skill_metadata.append({**metadata, "artifact": artifact})
-            skill_text += ("\n<selected_skill name=" + json.dumps(selection["name"]) + " file="
-                           + json.dumps(relative_path) + ">\n" + content + "\n</selected_skill>\n")
-        authored = (GUARDRAILS + (SKILL_GUIDANCE if skills else "") + "\nLEAD TASK:\n" + prompt
-                    + "\nACCEPTANCE:\n" + "\n".join('- ' + x for x in criteria) + source_text + skill_text)
+        authored = assemble(skills)
         if len(authored) > 8000:
             raise ValueError("Complete prompt exceeds 8,000 characters. Shorten or split the task; nothing was truncated or sent.")
         task_id = uuid.uuid4().hex
@@ -405,6 +532,9 @@ class Hub:
                 "created_at": created, "updated_at": created, "result_text": "", "error": "",
                 "artifacts": [item["artifact"] for item in skill_metadata],
                 "acceptance_criteria": criteria, "source_hashes": source_hashes, "skills": skill_metadata,
+                "skill_selection": selection_audit,
+                'task_profile': task_profile, 'purpose': 'verification' if _model_check else purpose,
+                'revision_of': revision_of,
                 "prompt_characters": len(authored),
                 "cloud_authorized": bool(allow_cloud), "local_gpu": is_local, "cancel_requested": False,
                 "provider_evidence": self._provider_evidence(provider), "model_check": bool(_model_check)}
@@ -455,13 +585,22 @@ class Hub:
                     if not task["local_gpu"] or busy < 1:
                         row = db.execute("SELECT payload FROM jobs WHERE id=?", (task_id,)).fetchone()
                         running = json.loads(row["payload"])
-                        running.update(status="running", updated_at=now())
+                        running.update(status="running", updated_at=now(), started_at=now())
                         db.execute("UPDATE jobs SET state='running',gpu=?,payload=?,updated=? WHERE id=?", (int(task["local_gpu"]), json.dumps(running), now(), task_id))
                         break
                 time.sleep(.1)
             manager = self.provider_factory(config, self.secrets.get)
+            if task['provider'] in ('claude', 'codex', 'antigravity') and hasattr(manager, '_resolve_executable'):
+                path = manager._executable(task['provider'], config['providers'][task['provider']])
+                evidence = deepcopy(task['provider_evidence'])
+                if path:
+                    info = Path(path).stat()
+                    evidence['executable_revision'] = [str(Path(path).resolve()), info.st_size, info.st_mtime_ns]
+                    self.providers._resolved_executables[task['provider']] = path
+                self._update(task_id, provider_evidence=evidence)
             result = manager.generate(task["provider"], task["model"], prompt, output_dir=output, images=images,
-                                      task_kind=task["kind"], timeout=config.get("timeout_seconds", 120), cancel_event=event)
+                                      task_kind=task["kind"], timeout=config.get("timeout_seconds", 120), cancel_event=event,
+                                      cloud_authorized=task['cloud_authorized'])
             if event.is_set() or self.get_task(task_id).get("cancel_requested"):
                 self._update(task_id, status="cancelled", error="Cancellation requested; result was not accepted")
                 return
@@ -524,6 +663,10 @@ class Hub:
             raise ValueError("Choose accepted, revision_required or rejected")
         if not isinstance(evidence, dict) or not isinstance(evidence.get("summary"), str) or not evidence["summary"].strip():
             raise ValueError("Provide the lead's actual review findings")
+        if 'review_minutes' in evidence:
+            from .insights import number
+            if number(evidence['review_minutes']) is None or evidence['review_minutes'] > 10080:
+                raise ValueError('Review minutes must be an explicitly measured number from 0 to 10080')
         if decision == "accepted":
             if task["status"] != "succeeded":
                 raise ValueError("Only a completed successful task can be accepted")
