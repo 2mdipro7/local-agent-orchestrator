@@ -13,6 +13,7 @@ from . import __version__
 from .presentation_assets import PRESENTATION_FILES
 from .providers import _system_tool
 from .fileio import check_write_path as _check_install_path, atomic_write as _atomic_install_write
+from .command_install import register_default_commands
 
 
 
@@ -39,6 +40,7 @@ def install_to(destination=None, *, payload_app=None, payload_worker=None, regis
     documents = ("README.md", "HOST-CONNECTIONS.md", "LICENSE", "THIRD-PARTY-NOTICES.txt", "SECURITY.md", "CONTRIBUTING.md", "TEST-RESULTS.md", "CHANGELOG.md", "SECOND-PC-TEST.md", "SHARED-SKILLS.md", "CODE-SIGNING.md", "PRIVACY.md", "assets/README.md", "assets/architecture-banner.png", "assets/download-windows.svg")
     documents += PRESENTATION_FILES
     documents += ('docs/INSIGHTS.md', 'docs/CODEX-COMPATIBILITY.md', 'docs/ICONS-AND-STATUS.md',
+                  'docs/COMMANDS.md', 'Orchestrator-Skill.zip',
                   'workflow-kits/customer-case-study/SKILL.md', 'workflow-kits/customer-case-study/README.md')
     # Preflight every destination before changing any installed file.
     for filename in ("LocalAgentOrchestrator.exe", "LocalAgentOrchestratorMCP.exe", "setup-report.json", *documents):
@@ -125,12 +127,23 @@ def setup_installation(*, connect=True, codex_runtime=False, progress=lambda mes
     except Exception:
         hosts = [{'id': 'registration', 'name': 'Host registration', 'path': '',
                   'status': 'unchanged', 'reason': 'Could not inspect host settings; check permissions and retry.'}]
+    progress("Installing /orchestrator skills for compatible local profiles…")
+    try:
+        commands = register_default_commands(detailed=True) if connect else []
+    except Exception:
+        commands = [{'id': 'registration', 'name': 'Skill registration', 'path': '',
+                     'status': 'needs attention', 'reason': 'Could not inspect skill folders; check permissions and retry.'}]
     progress("Checking the installed MCP server…")
     probe = check_installed_server(path)
     report = {"version": __version__, "executable": str(path / "LocalAgentOrchestratorMCP.exe"),
               "host_registration": "attempted" if connect else "skipped",
-              "hosts": hosts, "probe": probe, 'codex_runtime': runtime}
-    report["ok"] = probe["ok"] and runtime['ok'] and all(h["status"] != "unchanged" for h in hosts)
+              "hosts": hosts, "command_registration": "attempted" if connect else "skipped",
+              "command_scope": "Local skills for Codex, Claude Code (including Desktop Code), and Antigravity. Reload skills or start a new session to load /orchestrator.",
+              "account_skill_setup": "Claude Desktop Chat/Cowork account skills require manually importing Orchestrator-Skill.zip into the account.",
+              "account_skill_archive": str(path / 'Orchestrator-Skill.zip') if (path / 'Orchestrator-Skill.zip').is_file() else '',
+              "commands": commands, "probe": probe, 'codex_runtime': runtime}
+    report["ok"] = (probe["ok"] and runtime['ok'] and all(h["status"] != "unchanged" for h in hosts)
+                    and all(c['status'] in ('installed', 'already installed', 'updated') for c in commands))
     try:
         _atomic_install_write(path / "setup-report.json", data=(json.dumps(report, indent=2) + "\n").encode('utf-8'))
     except (OSError, ValueError):
@@ -142,7 +155,7 @@ def setup_installation(*, connect=True, codex_runtime=False, progress=lambda mes
 def installer_ui():
     root = tk.Tk()
     root.title("Install Local Agent Orchestrator")
-    root.geometry("690x620")
+    root.geometry("740x650")
     root.resizable(False, False)
     frame = ttk.Frame(root, padding=30)
     frame.pack(fill="both", expand=True)
@@ -151,9 +164,9 @@ def installer_ui():
     ttk.Label(frame, text="Connect compatible lead agents to local models, subscribed\nCLI workers and your configured API providers.\n\nNo administrator access, public server or startup entry.\nExternal providers and model weights are not bundled.", justify="left").pack(anchor="w")
     ttk.Label(frame, text="Created by Mehrab Mashrafi (@2mdipro7)").pack(anchor="w", pady=(8, 0))
     ttk.Label(frame, text=str(install_dir()), wraplength=530).pack(anchor="w", pady=18)
-    ttk.Label(frame, text="Setup adds app files, a Start-menu shortcut and an uninstall entry.\nThe option below also updates host MCP settings and keeps backups.\nUninstall retains saved tasks, keys and host settings. See PRIVACY.md.", justify="left").pack(anchor="w", pady=(0, 10))
+    ttk.Label(frame, text="Setup adds app files, a Start-menu shortcut and an uninstall entry.\nThe option below also updates host MCP settings and installs /orchestrator\nfor Codex, Claude Code (including Desktop Code), and Antigravity.\nFor Claude Chat/Cowork, import Orchestrator-Skill.zip into your account.\nManaged updates keep backups. Uninstall retains tasks, keys, settings and skills.\nSee PRIVACY.md and docs/COMMANDS.md.", justify="left").pack(anchor="w", pady=(0, 10))
     connect_hosts = tk.BooleanVar(value=True)
-    check = ttk.Checkbutton(frame, text="Configure Claude Desktop, Claude Code, Codex and Antigravity", variable=connect_hosts)
+    check = ttk.Checkbutton(frame, text="Configure host MCP connections and compatible /orchestrator skills", variable=connect_hosts)
     check.pack(anchor="w")
     setup_runtime = tk.BooleanVar(value=True)
     runtime_check = ttk.Checkbutton(frame, text='Download compatible Codex worker runtime (129 MB; existing Codex sign-in required)', variable=setup_runtime)
@@ -178,12 +191,16 @@ def installer_ui():
                     lines = [h['name'] + ': ' + h['status'] + ((' — ' + h['reason']) if h['reason'] else '') for h in value['hosts']]
                     if value['host_registration'] == 'skipped':
                         lines.append('Host configuration skipped')
+                    lines.extend(c['name'] + ': ' + c['status'] + ((' — ' + c['reason']) if c['reason'] else '') for c in value['commands'])
+                    if value['command_registration'] == 'skipped':
+                        lines.append('/orchestrator skill installation skipped')
                     lines.append(value['probe']['status'])
                     lines.append('Codex worker runtime: ' + value['codex_runtime']['status'])
                     if not value['codex_runtime']['ok']:
                         lines.append(value['codex_runtime']['error'])
                     if value['host_registration'] == 'attempted':
-                        lines.append('Restart configured hosts to load the connection.')
+                        lines.append('Restart configured hosts to load MCP connections; reload skills or start a new session for /orchestrator.')
+                        lines.append('For Claude Desktop Chat/Cowork, import Orchestrator-Skill.zip into your account. Host loading has not been verified.')
                     lines.append('Setup report: ' + str(Path(value['executable']).parent / 'setup-report.json'))
                     lines.append('No JSON editing is normally needed. Server response does not confirm a host has loaded it.')
                     if value.get('report_error'):

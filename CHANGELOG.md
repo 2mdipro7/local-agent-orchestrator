@@ -2,6 +2,14 @@
 
 Maintained by [Mehrab Mashrafi (@2mdipro7)](https://github.com/2mdipro7).
 
+## 0.4.1 (2026-12-04)
+
+- Add an `orchestrator` command skill for status, models, tasks, shared skills, bounded delegation and evidence-based review.
+- Install local command skills for Codex, Claude Code/Desktop Code and Antigravity alongside MCP registration, honoring custom Codex profiles.
+- Preserve unrelated and user-edited skills; update unchanged managed skills with backups and report partial setup failures separately.
+- Include an instruction-only skill ZIP for Claude Chat/Cowork account import and a host-specific command guide. Account import and provider sign-in remain separate from local setup.
+- Describe the exact review evidence fields in the MCP schema and command skill, and make malformed-review errors actionable. Acceptance still requires every criterion to pass.
+
 ## 0.4.0 (2026-11-29)
 
 - Add provider diagnostics, skill previews, advisory worker recommendations and observed performance views with four matching MCP tools.

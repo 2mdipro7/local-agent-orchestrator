@@ -87,7 +87,7 @@ print(json.dumps({"jsonrpc":"2.0", "id":2, "result":{"tools":[{"name":n} for n i
 
     def test_partial_setup_report_is_sanitized(self):
         with tempfile.TemporaryDirectory() as tmp:
-            with mock.patch('agenthub.install.install_to', return_value=Path(tmp)), mock.patch('agenthub.install.register_default_hosts', return_value=[{'id':'claude', 'name':'Claude', 'path':'config', 'status':'unchanged', 'reason':'A different entry already exists; review it in host settings.'}]), mock.patch('agenthub.connection_check.check_installed_server', return_value={'ok': True, 'status': 'MCP server responded'}):
+            with mock.patch('agenthub.install.install_to', return_value=Path(tmp)), mock.patch('agenthub.install.register_default_commands', return_value=[]), mock.patch('agenthub.install.register_default_hosts', return_value=[{'id':'claude', 'name':'Claude', 'path':'config', 'status':'unchanged', 'reason':'A different entry already exists; review it in host settings.'}]), mock.patch('agenthub.connection_check.check_installed_server', return_value={'ok': True, 'status': 'MCP server responded'}):
                 report = setup_installation()
             self.assertFalse(report['ok'])
             saved = (Path(tmp) / 'setup-report.json').read_text(encoding='utf-8')
@@ -96,11 +96,37 @@ print(json.dumps({"jsonrpc":"2.0", "id":2, "result":{"tools":[{"name":n} for n i
 
     def test_skipped_hosts_are_truthful_and_probe_failure_is_partial(self):
         with tempfile.TemporaryDirectory() as tmp:
-            with mock.patch('agenthub.install.install_to', return_value=Path(tmp)), mock.patch('agenthub.install.register_default_hosts') as register, mock.patch('agenthub.connection_check.check_installed_server', return_value={'ok': False, 'status': 'connection timed out'}):
+            with mock.patch('agenthub.install.install_to', return_value=Path(tmp)), mock.patch('agenthub.install.register_default_hosts') as register, mock.patch('agenthub.install.register_default_commands') as commands, mock.patch('agenthub.connection_check.check_installed_server', return_value={'ok': False, 'status': 'connection timed out'}):
                 report = setup_installation(connect=False)
             register.assert_not_called()
+            commands.assert_not_called()
             self.assertEqual(report['host_registration'], 'skipped')
+            self.assertEqual(report['command_registration'], 'skipped')
+            self.assertEqual(report['commands'], [])
             self.assertFalse(report['ok'])
+
+    def test_skill_results_are_separate_and_partial_failure_is_reported(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            commands = [{'id': 'codex', 'name': 'Codex /orchestrator', 'path': 'skill',
+                         'status': 'unchanged', 'reason': 'Existing skill is not installer-owned; left unchanged.'}]
+            with mock.patch('agenthub.install.install_to', return_value=Path(tmp)), mock.patch('agenthub.install.register_default_hosts', return_value=[]), mock.patch('agenthub.install.register_default_commands', return_value=commands) as register, mock.patch('agenthub.connection_check.check_installed_server', return_value={'ok': True, 'status': 'MCP server responded'}):
+                report = setup_installation()
+            register.assert_called_once_with(detailed=True)
+            self.assertEqual(report['hosts'], [])
+            self.assertEqual(report['commands'], commands)
+            self.assertEqual(report['command_registration'], 'attempted')
+            self.assertFalse(report['ok'])
+            self.assertEqual(json.loads((Path(tmp) / 'setup-report.json').read_text())['commands'], commands)
+
+    def test_successful_skill_report_and_registration_exception_are_sanitized(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch('agenthub.install.install_to', return_value=Path(tmp)), mock.patch('agenthub.install.register_default_hosts', return_value=[]), mock.patch('agenthub.install.register_default_commands', return_value=[{'status': 'installed'}]) as register, mock.patch('agenthub.connection_check.check_installed_server', return_value={'ok': True, 'status': 'MCP server responded'}):
+                self.assertTrue(setup_installation()['ok'])
+                register.side_effect = RuntimeError('secret fixture exception')
+                report = setup_installation()
+            self.assertFalse(report['ok'])
+            self.assertEqual(report['commands'][0]['status'], 'needs attention')
+            self.assertNotIn('secret', json.dumps(report))
 
 
     def test_host_detail_reports_safe_reasons(self):

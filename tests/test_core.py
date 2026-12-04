@@ -123,6 +123,30 @@ class HubTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "cloud authorization"):
             self.submit(provider="ollama", model="example:8b-cloud")
 
+    def test_mcp_review_contract_is_discoverable_and_records_acceptance(self):
+        task = self.wait(self.submit(acceptance_criteria=['Return fixture result'])["id"])
+        sink = io.StringIO()
+        serve(self.hub, io.StringIO(json.dumps({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list'}) + '\n'), sink)
+        tools = json.loads(sink.getvalue())['result']['tools']
+        schema = next(t['inputSchema'] for t in tools if t['name'] == 'review_task')
+        row = schema['properties']['evidence']['properties']['criteria']['items']
+        self.assertEqual(set(row['required']), {'criterion', 'verdict', 'evidence'})
+        self.assertEqual(row['properties']['verdict']['enum'], ['pass', 'fail', 'not_checked'])
+        evidence = {'summary': 'Inspected synthetic response', 'boundary_review': 'Mock response-only provider',
+                    'criteria': [{'criterion': task['acceptance_criteria'][0], 'verdict': 'pass',
+                                  'evidence': 'response.md equals fixture result'}]}
+        self.assertEqual(self.hub.artifact_path(task['id'], 'response.md').read_text(), 'fixture result')
+        request = {'jsonrpc': '2.0', 'id': 2, 'method': 'tools/call', 'params': {
+            'name': 'review_task', 'arguments': {'task_id': task['id'], 'lead_id': task['lead_id'],
+                                               'decision': 'accepted', 'evidence': evidence}}}
+        sink = io.StringIO()
+        serve(self.hub, io.StringIO(json.dumps(request) + '\n'), sink)
+        self.assertNotIn('error', json.loads(sink.getvalue()))
+        self.assertEqual(self.hub.get_task(task['id'])['review_status'], 'accepted')
+        evidence['criteria'][0]['status'] = evidence['criteria'][0].pop('verdict')
+        with self.assertRaisesRegex(ValueError, 'verdict='):
+            self.hub.review_task(task['id'], task['lead_id'], 'accepted', evidence)
+
     def test_full_prompt_cap_and_source_scope(self):
         inside = self.workspace / "source.txt"; inside.write_text("exact source fact")
         outside = self.root / "outside.txt"; outside.write_text("private")

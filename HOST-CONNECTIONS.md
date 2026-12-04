@@ -1,5 +1,7 @@
 # Connect a lead agent
 
+For `/orchestrator` and `$orchestrator` commands, see [command setup](docs/COMMANDS.md). The installer registers local command skills separately from MCP connections. Claude Chat/Cowork account skills require the included ZIP import; local Claude Code skills do not automatically appear in those tabs.
+
 ## One-time Claude, Codex and Antigravity setup
 
 The 0.3.2 installer configures **Claude Desktop, Claude Code, Codex and Antigravity** by default. Keep **Configure Claude Desktop, Claude Code, Codex and Antigravity** checked. Missing configuration files are created, so an empty profile is not silently skipped. The completion dialog reports each host's outcome and separately checks the installed MCP server with initialize and tools/list. It saves setup-report.json beside the app. A startup failure or a host configuration conflict is reported as needing attention, with a retry option. In the app, **Connections → Connect** registers a selected host; the installer also runs the server startup check.

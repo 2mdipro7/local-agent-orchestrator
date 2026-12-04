@@ -8,11 +8,12 @@ import sys
 from agenthub import __version__
 from agenthub.presentation_assets import PRESENTATION_FILES
 from release_metadata import version_resource
+from skill_bundle import build_skill_bundle
 
 ROOT = Path(__file__).resolve().parent
 RESOURCES = ("README.md", "HOST-CONNECTIONS.md", "LICENSE", "THIRD-PARTY-NOTICES.txt", "SECURITY.md", "CONTRIBUTING.md", "TEST-RESULTS.md", "CHANGELOG.md", "SECOND-PC-TEST.md", "SHARED-SKILLS.md", "CODE-SIGNING.md", "PRIVACY.md")
 ASSETS = ("assets/architecture-banner.png", "assets/download-windows.svg", "assets/README.md")
-RESOURCES += ('docs/INSIGHTS.md', 'docs/CODEX-COMPATIBILITY.md', 'docs/ICONS-AND-STATUS.md',
+RESOURCES += ('docs/INSIGHTS.md', 'docs/CODEX-COMPATIBILITY.md', 'docs/ICONS-AND-STATUS.md', 'docs/COMMANDS.md',
               'workflow-kits/customer-case-study/SKILL.md', 'workflow-kits/customer-case-study/README.md')
 
 
@@ -45,6 +46,9 @@ def build(stage, root=ROOT):
         resource = build_dir / 'version-gui.txt'
         resource.write_text(app_resource, encoding='utf-8')
         gui = base + ['--version-file', str(resource), '--windowed', '--name', 'LocalAgentOrchestrator', '--workpath', str(build_dir / 'gui')]
+        bundle = build_skill_bundle(build_dir / 'Orchestrator-Skill.zip', root)
+        gui += ['--add-data', str(root / 'agenthub/assets/skills') + ';agenthub/assets/skills',
+                '--add-data', str(bundle) + ';resources']
         for source, destination in [(worker, 'bin')] + [(root / name, str(Path('resources') / Path(name).parent)) for name in (*RESOURCES, *ASSETS, *PRESENTATION_FILES)]:
             gui += ['--add-data', str(source) + ';' + destination]
         with (root / 'build-gui.log').open('w', encoding='utf-8') as output:

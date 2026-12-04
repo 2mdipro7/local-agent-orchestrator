@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "local-agent-orchestrator",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Delegate bounded model tasks, share selected skills and review results on this PC.",
   "author": {"name": "Mehrab Mashrafi", "url": "https://2mdipro7.github.io/"},
   "extensions": {"com.openai": {"interface": {

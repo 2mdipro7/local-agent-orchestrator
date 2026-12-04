@@ -7,6 +7,7 @@ import zipfile
 
 from agenthub import __version__
 from agenthub.presentation_assets import PRESENTATION_FILES
+from skill_bundle import build_skill_bundle
 
 
 def main(output=None):
@@ -21,7 +22,8 @@ def main(output=None):
                  "SECOND-PC-TEST.md", "CONTRIBUTING.md", "SHARED-SKILLS.md", "CODE-SIGNING.md", "PRIVACY.md", "assets/README.md",
                  "assets/architecture-banner.png", "assets/download-windows.svg"]
     payload = [root / "dist/LocalAgentOrchestrator.exe", root / "dist/LocalAgentOrchestratorMCP.exe"]
-    documents += ['docs/INSIGHTS.md', 'docs/CODEX-COMPATIBILITY.md', 'docs/ICONS-AND-STATUS.md',
+    documents += ['docs/INSIGHTS.md', 'docs/CODEX-COMPATIBILITY.md', 'docs/ICONS-AND-STATUS.md', 'docs/COMMANDS.md',
+                  'agenthub/assets/skills/orchestrator/SKILL.md',
                   'workflow-kits/customer-case-study/SKILL.md', 'workflow-kits/customer-case-study/README.md']
     payload.extend(root / name for name in documents)
     payload.extend(root / name for name in PRESENTATION_FILES)
@@ -32,6 +34,8 @@ def main(output=None):
     members = {file: "LocalAgentOrchestrator/" +
                (file.name if file.parent == root / "dist" else file.relative_to(root).as_posix())
                for file in payload}
+    bundle = build_skill_bundle(root / 'build/Orchestrator-Skill.zip', root)
+    members[bundle] = 'LocalAgentOrchestrator/Orchestrator-Skill.zip'
     with zipfile.ZipFile(portable, "w", zipfile.ZIP_DEFLATED) as archive:
         for file, member in members.items():
             archive.write(file, member)

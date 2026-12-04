@@ -4,6 +4,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import build_windows
+from skill_bundle import SKILL, build_skill_bundle
 from release_metadata import version_resource, windows_version
 
 
@@ -35,6 +36,9 @@ class ReleaseMetadataTests(unittest.TestCase):
     def test_stages_and_worker_bytes(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
+            skill = root / SKILL
+            skill.parent.mkdir(parents=True)
+            skill.write_bytes(b'---\nname: orchestrator\ndescription: Fixture\n---\n')
             worker = root / 'dist/LocalAgentOrchestratorMCP.exe'
             calls = []
             def fake_run(command, **kwargs):
@@ -45,6 +49,8 @@ class ReleaseMetadataTests(unittest.TestCase):
                 else:
                     self.assertEqual(worker.read_bytes(), b'signed worker')
                     self.assertIn(str(worker) + ';bin', command)
+                    self.assertIn(str(root / 'agenthub/assets/skills') + ';agenthub/assets/skills', command)
+                    self.assertTrue((root / 'build/Orchestrator-Skill.zip').is_file())
             with patch.object(build_windows.subprocess, 'run', side_effect=fake_run):
                 with self.assertRaises(FileNotFoundError):
                     build_windows.build('app', root)

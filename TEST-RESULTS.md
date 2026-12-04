@@ -2,7 +2,52 @@
 
 [Local Agent Orchestrator](https://github.com/2mdipro7/local-agent-orchestrator) · Created by [Mehrab Mashrafi (@2mdipro7)](https://github.com/2mdipro7) · [Portfolio](https://2mdipro7.github.io/).
 
-Last updated: 29 November 2026 (Asia/Dhaka). Version 0.4.0 validation is below; older sections describe their historical versions.
+Last updated: 4 December 2026 (Asia/Dhaka). Older sections describe their historical versions.
+
+## 0.4.1: installed commands and desktop verification
+
+The full automated suite ran 244 tests: 241 passed and three Windows symlink
+fixtures were skipped because this account cannot create symbolic links.
+Hardlink and directory-junction refusal tests ran. Skill validation passed.
+Coverage includes first installation, custom Codex profiles, idempotence,
+managed upgrades with backups, preservation of edited/unmanaged skills,
+partial failures, and the discoverable review evidence contract.
+
+The frozen Windows application and MCP passed smoke checks. The test read the
+actual embedded command skill and account ZIP, installed the packaged resources
+into a disposable profile, registered three command skills and four MCP host
+configurations, and verified each saved command's handshake. Automatic skill
+matching also passed through a synthetic loopback provider with three client
+labels. This is fresh-profile coverage on one Windows PC, not a second physical PC.
+
+The following checks were entered through the actual desktop apps:
+
+| Lead app | Visible skill invocation | Status | Model list | Delegation and accepted review |
+| --- | --- | --- | --- | --- |
+| Codex desktop | `$orchestrator` picker | Passed | Passed | Antigravity: passed |
+| Claude Desktop Chat | `/orchestrator`, after account import | Passed | Passed | Codex: passed |
+| Antigravity App | `/orchestrator`, rendered as a skill mention | Passed | Passed | Claude: passed |
+
+Each worker returned the requested unique arithmetic marker. The lead inspected
+each response artifact and independently checked the results and review records.
+Claude and Antigravity initially could not record acceptance because the old MCP
+schema omitted the required criterion fields. Supplying the exact
+`criterion`/`verdict`/`evidence` contract corrected reviews on the same jobs without
+duplicate execution. Version 0.4.1 now publishes that contract in both its tool
+schema and skill, with a protocol-level regression test.
+
+These UI tests used the new command skill with the installed 0.4.0 server;
+separate frozen-package checks verified the 0.4.1 server. Codex's `/` menu did
+not list this local skill in the tested build; its `$` picker did. Claude Chat
+needed an account skill upload, distinct from local Claude Code installation.
+No host-wide permission or account changes were made for these tests.
+
+Workers selected GPT-6 Luna, Gemini 4 Hydrogen Medium and Claude Haiku 5.5.
+Claude reported the selected model identity; Codex and Antigravity did not
+report generation identity. Model listings retained warnings that local Ollama
+and LM Studio servers were unavailable. These are command and delegation smoke
+checks, not comparative benchmarks, guarantees of quota, or a security audit.
+
 
 ## 0.4.0: runtime compatibility, skills and insights
 

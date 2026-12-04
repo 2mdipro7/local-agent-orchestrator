@@ -676,7 +676,7 @@ class Hub:
             if sorted(r.get("criterion", "") for r in rows) != sorted(task["acceptance_criteria"]):
                 raise ValueError("Review criteria must match this task")
             if any(r.get("verdict") != "pass" or not isinstance(r.get("evidence"), str) or not r["evidence"].strip() for r in rows):
-                raise ValueError("Unverified or failed criteria block acceptance")
+                raise ValueError('Unverified or failed criteria block acceptance: each row needs verdict="pass" and nonempty evidence; use criterion, verdict, evidence keys')
             if not isinstance(evidence.get("boundary_review"), str) or not evidence["boundary_review"].strip():
                 raise ValueError("Review scope, data handling and side effects before acceptance")
         record = {"lead_id": lead_id, "decision": decision, "evidence": evidence, "reviewed_at": now(), "identity_note": "Local audit label, not authenticated identity; record completeness does not prove evidence truth"}

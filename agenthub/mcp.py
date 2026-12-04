@@ -68,8 +68,13 @@ TOOLS = [
     ("cancel_task", "Request cancellation; capacity is held until the underlying adapter exits. An external request may not stop immediately.", {"task_id": {"type": "string"}}),
     ("read_artifact", "Read only a contained job artifact. Image results are returned as MCP image content.", {"task_id": {"type": "string"}, "relative": {"type": "string"}}),
     ("review_task", "Lead-only workflow: inspect actual artifacts/sources and verify every criterion before acceptance. Lead labels are audit labels, not authenticated identities. Workers cannot approve themselves.", {
-        "task_id": {"type": "string"}, "lead_id": {"type": "string"}, "decision": {"type": "string", "enum": ["accepted", "revision_required", "rejected"]},
-        "evidence": {"type": "object", "properties": {"summary": {"type": "string"}, "criteria": {"type": "array", "items": {"type": "object"}},
+        "task_id": {"type": "string"}, "lead_id": {"type": "string", "description": "Copy the task's lead_id exactly; this is an audit label, not authentication."}, "decision": {"type": "string", "enum": ["accepted", "revision_required", "rejected"]},
+        "evidence": {"type": "object", "description": "Acceptance requires a succeeded task, one passing evidence row per exact acceptance_criteria string, and a nonempty boundary_review. Record actual inspection, never assumed checks.", "properties": {"summary": {"type": "string"}, "criteria": {"type": "array", "items": {
+            "type": "object", "properties": {
+                "criterion": {"type": "string", "description": "Copy one exact string from get_task.acceptance_criteria."},
+                "verdict": {"type": "string", "enum": ["pass", "fail", "not_checked"]},
+                "evidence": {"type": "string", "minLength": 1, "description": "Inspected artifact/source and independent check result, or why the criterion is unmet."}},
+            "required": ["criterion", "verdict", "evidence"], "additionalProperties": False}},
             "boundary_review": {"type": "string"}, 'review_minutes': {'type': 'number', 'minimum': 0, 'maximum': 10080},
             "limitations": {"type": "array", "items": {"type": "string"}}}, "required": ["summary"], "additionalProperties": False}}),
     ("connection_config", "Export a generic stdio MCP connection snippet; does not edit any host application's configuration.", {}),

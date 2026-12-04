@@ -1,12 +1,12 @@
 # Local Agent Orchestrator
 
 <p align="center">
-  <a href="https://github.com/2mdipro7/local-agent-orchestrator/releases/download/v0.4.0/LocalAgentOrchestrator-v0.4.0-Setup.exe">
+  <a href="https://github.com/2mdipro7/local-agent-orchestrator/releases/download/v0.4.1/LocalAgentOrchestrator-v0.4.1-Setup.exe">
     <img src="assets/download-windows.svg" alt="Download Windows EXE" width="420" height="64">
   </a>
 </p>
 
-<p align="center">Windows x64 · v0.4.0 preview · <a href="https://github.com/2mdipro7/local-agent-orchestrator/releases/download/v0.4.0/LocalAgentOrchestrator-v0.4.0-Setup.exe">Direct installer download</a></p>
+<p align="center">Windows x64 · v0.4.1 preview · <a href="https://github.com/2mdipro7/local-agent-orchestrator/releases/download/v0.4.1/LocalAgentOrchestrator-v0.4.1-Setup.exe">Direct installer download</a></p>
 
 ![Claude, Codex and Antigravity connect through Local Agent Orchestrator to subscribed workers, local models and optional APIs. Results return to the lead for review.](assets/architecture-banner.png)
 
@@ -72,6 +72,18 @@ Automatic matching is on by default and can be switched off in **Skills** or wit
 Each job saves the skill text and its hash as they were when the task was submitted. The lead can read those snapshots during review even if the original skill changes later. Only selected skills go to the worker; a cloud task sends that selected content to its provider under the task's cloud authorization.
 
 Task details show the matching reasons and skipped candidates. Matching uses vocabulary overlap and can miss relevant skills or choose imperfect matches; the lead must review the selected guidance. Skill text shares the 8,000-character prompt budget with the task and attachments. Automatic candidates that do not fit are skipped and reported; oversized explicit assignments are rejected. Nothing is silently truncated. Skills do not add tools, run scripts, or grant access to files or services. See [shared skill details](SHARED-SKILLS.md) for policies, folder locations and the MCP workflow.
+
+## Ask from your chat
+
+Select **orchestrator** from Codex's `$` skill picker, or use `/orchestrator` in Claude Code and Antigravity:
+
+```text
+/orchestrator status
+/orchestrator models
+/orchestrator ask claude Review this draft for unsupported claims: ...
+```
+
+Setup installs the command skill for those local hosts. Claude Chat and Cowork use account skills instead; import the included **Orchestrator-Skill.zip** once through Claude's skill settings. The skill uses your existing MCP connection and permissions. See [commands and host setup](docs/COMMANDS.md).
 
 ## Connection diagnostics and worker recommendations
 
